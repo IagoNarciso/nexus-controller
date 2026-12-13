@@ -9,10 +9,31 @@ const cachePerfil = new Map();
 const TETO_CACHE_PERFIL_MS = 60 * 1000;
 
 const COLUNAS_USUARIO_PUBLICAS = 'id, nome, email, cargo, empresa, empresa_id, cnpj, regiao, ativo, data_cadastro';
+const COLUNAS_EQUIPE_BASICA = 'id, nome, email, cargo, empresa, empresa_id, regiao, data_cadastro, ativo';
+const COLUNAS_EQUIPE_ADMIN = 'id, nome, email, cargo, cpf, data_nascimento, empresa, empresa_id, regiao, data_cadastro, ativo';
+
 const PEPPER_CONVITE = process.env.INVITE_SECRET_PEPPER || process.env.SUPABASE_SERVICE_ROLE_KEY || 'nexus-convite-pepper';
+
+const MATRIZ_ACOES = {
+  'equipe:ler': new Set(['administrador', 'admin', 'operador', 'operator']),
+  'equipe:dados_sensiveis': new Set(['administrador', 'admin']),
+  'equipe:cadastrar': new Set(['administrador', 'admin']),
+  'equipe:status': new Set(['administrador', 'admin']),
+  'equipe:excluir': new Set(['administrador', 'admin']),
+  'recuperacao:gerar': new Set(['administrador', 'admin']),
+};
 
 function normalizarEmail(email) {
   return typeof email === 'string' ? email.toLowerCase().trim() : '';
+}
+
+function normalizarCargo(cargoBruto) {
+  return String(cargoBruto || '').toLowerCase().trim();
+}
+
+function isAdministrador(cargoBruto) {
+  const c = normalizarCargo(cargoBruto);
+  return c === 'administrador' || c === 'admin';
 }
 
 function gerarSegredoCriptografico(prefixo = '') {
@@ -92,10 +113,97 @@ function validarRequisitosSenha(senha) {
 }
 
 function formatarCargo(cargoBruto) {
-  const cargoLower = String(cargoBruto || '').toLowerCase().trim();
+  const cargoLower = normalizarCargo(cargoBruto);
   if (cargoLower === 'operador' || cargoLower === 'operator') return 'Operador';
   if (cargoLower === 'admin' || cargoLower === 'administrador') return 'Administrador';
   return cargoBruto ? String(cargoBruto).charAt(0).toUpperCase() + String(cargoBruto).slice(1) : null;
+}
+
+function possuiPermissaoAcao(acao, cargoBruto) {
+  const permitidos = MATRIZ_ACOES[acao];
+  if (!permitidos) return false;
+  return permitidos.has(normalizarCargo(cargoBruto));
+}
+
+async function obterSolicitanteAutorizado(req, acao) {
+  const usuarioId = req.user?.id || req.user?.sub || req.user?.userId;
+  if (!usuarioId) {
+    return { erroStatus: 401, erroMsg: 'Sessão inválida ou não autenticada.' };
+  }
+
+  const { data: solicitante, error } = await supabaseAdmin
+    .from('usuarios')
+    .select('id, nome, email, cargo, role, empresa, empresa_id, cnpj, regiao, ativo')
+    .eq('id', usuarioId)
+    .maybeSingle();
+
+  if (error) {
+    return { erroStatus: 503, erroMsg: 'Falha temporária ao consultar permissão do usuário.' };
+  }
+
+  if (!solicitante || solicitante.ativo !== true) {
+    return { erroStatus: 403, erroMsg: 'Conta inativa ou sem vínculo válido.' };
+  }
+
+  const temEmpresa = Boolean(solicitante.empresa_id || (solicitante.empresa && String(solicitante.empresa).trim()));
+  if (!temEmpresa) {
+    return { erroStatus: 403, erroMsg: 'Usuário sem vínculo ativo com empresa.' };
+  }
+
+  const cargoEfetivo = solicitante.cargo || solicitante.role || req.user?.cargo;
+  if (!possuiPermissaoAcao(acao, cargoEfetivo)) {
+    return { erroStatus: 403, erroMsg: 'Acesso negado para o seu cargo nesta operação.' };
+  }
+
+  return {
+    solicitante: {
+      ...solicitante,
+      cargoEfetivo,
+      admin: isAdministrador(cargoEfetivo),
+    },
+  };
+}
+
+function aplicarEscopoEmpresa(query, solicitante) {
+  if (solicitante.empresa_id) {
+    return query.eq('empresa_id', solicitante.empresa_id);
+  }
+  return query.eq('empresa', solicitante.empresa);
+}
+
+function mesmaEmpresa(solicitante, alvo) {
+  if (!alvo) return false;
+  if (solicitante.empresa_id && alvo.empresa_id) {
+    return String(solicitante.empresa_id) === String(alvo.empresa_id);
+  }
+  if (solicitante.empresa && alvo.empresa) {
+    return String(solicitante.empresa).trim().toLowerCase() === String(alvo.empresa).trim().toLowerCase();
+  }
+  return false;
+}
+
+function sanitizarMembroEquipe(membro, incluirDadosSensiveis) {
+  const base = {
+    id: membro.id,
+    nome: membro.nome,
+    email: membro.email,
+    cargo: formatarCargo(membro.cargo),
+    empresa: membro.empresa,
+    empresa_id: membro.empresa_id || null,
+    regiao: membro.regiao || '',
+    data_cadastro: membro.data_cadastro,
+    ativo: membro.ativo !== false,
+  };
+
+  if (incluirDadosSensiveis) {
+    return {
+      ...base,
+      cpf: membro.cpf || null,
+      data_nascimento: membro.data_nascimento || null,
+    };
+  }
+
+  return base;
 }
 
 async function localizarConviteValido({ codigo, tiposPermitidos, destinatarioEmail = null }) {
@@ -103,7 +211,6 @@ async function localizarConviteValido({ codigo, tiposPermitidos, destinatarioEma
   const hashCandidato = calcularHashSegredo(codigoLimpo);
   const emailAlvo = normalizarEmail(destinatarioEmail);
 
-  // Busca candidatos ativos da finalidade solicitada
   const { data: candidatos, error } = await supabaseAdmin
     .from('convites_empresas')
     .select('*')
@@ -121,7 +228,6 @@ async function localizarConviteValido({ codigo, tiposPermitidos, destinatarioEma
       return false;
     }
 
-    // Se o registro já estiver marcado como reservado/em processamento por outra requisição
     if (item.status_uso === 'reservado' || item.status_uso === 'consumido') {
       return false;
     }
@@ -150,7 +256,6 @@ async function localizarConviteValido({ codigo, tiposPermitidos, destinatarioEma
 async function reservarConviteAtomicamento(conviteId) {
   const agoraIso = new Date().toISOString();
 
-  // Tentativa de reserva condicional com coluna status_uso (se existir) ou ativo=true -> ativo=false
   const { data: reservadoComStatus, error: errStatus } = await supabaseAdmin
     .from('convites_empresas')
     .update({
@@ -167,7 +272,6 @@ async function reservarConviteAtomicamento(conviteId) {
     return { reservado: true, modo: 'status_uso' };
   }
 
-  // Fallback caso a coluna status_uso/reservado_em ainda não exista no schema atual
   const { data: reservadoSimples, error: errSimples } = await supabaseAdmin
     .from('convites_empresas')
     .update({ ativo: false })
@@ -327,7 +431,6 @@ router.post('/register', async (req, res) => {
       return res.status(403).json({ error: erro });
     }
 
-    // Empresa derivada exclusivamente do convite (nunca sobreposta pelo corpo da requisição)
     const empresaDerivada = convite.empresa_nome || convite.empresa;
     const empresaIdDerivado = convite.empresa_id || null;
 
@@ -381,7 +484,6 @@ router.post('/register', async (req, res) => {
       .single();
 
     if (dbError) {
-      // Compensação: tenta remover usuário órfão do Auth; se falhar, deixa sem acesso ativo e sem privilégio implícito
       const { error: deleteAuthErr } = await supabaseAdmin.auth.admin.deleteUser(usuarioAuthCriadoId);
       if (deleteAuthErr) {
         await supabaseAdmin
@@ -408,9 +510,6 @@ router.post('/register', async (req, res) => {
   } catch (err) {
     if (usuarioAuthCriadoId) {
       await supabaseAdmin.auth.admin.deleteUser(usuarioAuthCriadoId).catch(() => {});
-    }
-    if (reserva?.reservado && req.body?.codigoConvite) {
-      // Liberação segura apenas se não houve consumo concluído
     }
     console.error('Erro interno no registro:', err);
     return res.status(500).json({ error: 'Erro interno ao criar conta.' });
@@ -447,7 +546,6 @@ router.post('/recuperar-senha-direta', async (req, res) => {
 
     conviteIdAlvo = convite.id;
 
-    // Exige correspondência com o perfil de usuário e vínculo de empresa quando presente no convite
     const { data: perfilUsuario, error: erroPerfil } = await supabaseAdmin
       .from('usuarios')
       .select('id, email, empresa, empresa_id, ativo')
@@ -458,12 +556,7 @@ router.post('/recuperar-senha-direta', async (req, res) => {
       return res.status(404).json({ error: 'E-mail corporativo não encontrado ou sem vínculo válido.' });
     }
 
-    if (convite.empresa_id && perfilUsuario.empresa_id && convite.empresa_id !== perfilUsuario.empresa_id) {
-      return res.status(403).json({ error: 'Chave de recuperação não pertence à empresa do titular.' });
-    }
-
-    const empresaConvite = convite.empresa_nome || convite.empresa;
-    if (!convite.empresa_id && empresaConvite && perfilUsuario.empresa && convite.empresa_nome !== perfilUsuario.empresa) {
+    if (!mesmaEmpresa(convite, perfilUsuario)) {
       return res.status(403).json({ error: 'Chave de recuperação não pertence à empresa do titular.' });
     }
 
@@ -504,24 +597,14 @@ router.post('/recuperar-senha-direta', async (req, res) => {
 });
 
 router.post('/gerar-chave-recuperacao', autenticarToken, async (req, res) => {
-  const adminId = req.user?.id || req.user?.sub || req.user?.userId;
   const { emailDestinatario } = req.body || {};
 
   try {
-    const { data: admin, error: erroAdmin } = await supabaseAdmin
-      .from('usuarios')
-      .select('id, cargo, role, empresa, empresa_id, ativo')
-      .eq('id', adminId)
-      .maybeSingle();
-
-    if (erroAdmin || !admin || admin.ativo === false) {
-      return res.status(403).json({ error: 'Sessão de administrador inválida ou inativa.' });
+    const authCheck = await obterSolicitanteAutorizado(req, 'recuperacao:gerar');
+    if (authCheck.erroStatus) {
+      return res.status(authCheck.erroStatus).json({ error: authCheck.erroMsg });
     }
-
-    const cargoAdmin = (admin.cargo || admin.role || '').toLowerCase();
-    if (cargoAdmin !== 'administrador' && cargoAdmin !== 'admin') {
-      return res.status(403).json({ error: 'Acesso negado: apenas administradores podem gerar chaves de recuperação.' });
-    }
+    const admin = authCheck.solicitante;
 
     const emailAlvo = normalizarEmail(emailDestinatario);
     if (!emailAlvo) {
@@ -538,11 +621,7 @@ router.post('/gerar-chave-recuperacao', autenticarToken, async (req, res) => {
       return res.status(404).json({ error: 'Destinatário não encontrado ou inativo na empresa.' });
     }
 
-    if (admin.empresa_id && alvoUsuario.empresa_id && admin.empresa_id !== alvoUsuario.empresa_id) {
-      return res.status(403).json({ error: 'Destinatário pertence a outra empresa.' });
-    }
-
-    if (!admin.empresa_id && admin.empresa && alvoUsuario.empresa !== admin.empresa) {
+    if (!mesmaEmpresa(admin, alvoUsuario)) {
       return res.status(403).json({ error: 'Destinatário pertence a outra empresa.' });
     }
 
@@ -649,30 +728,18 @@ router.get('/perfil', autenticarToken, async (req, res) => {
 
 async function listarEquipeDaEmpresa(req, res) {
   try {
-    const usuarioId = req.user?.id || req.user?.sub;
-    const { data: adminLogado, error: erroAdmin } = await supabaseAdmin
-      .from('usuarios')
-      .select('empresa, empresa_id, ativo')
-      .eq('id', usuarioId)
-      .maybeSingle();
-
-    if (erroAdmin) {
-      return res.status(503).json({ error: 'Falha temporária ao consultar empresa do usuário.' });
+    const authCheck = await obterSolicitanteAutorizado(req, 'equipe:ler');
+    if (authCheck.erroStatus) {
+      return res.status(authCheck.erroStatus).json({ error: authCheck.erroMsg });
     }
+    const solicitante = authCheck.solicitante;
+    const incluirDadosSensiveis = possuiPermissaoAcao('equipe:dados_sensiveis', solicitante.cargoEfetivo);
 
-    if (!adminLogado || adminLogado.ativo === false || (!adminLogado.empresa && !adminLogado.empresa_id)) {
-      return res.status(403).json({ error: 'Usuário sem vínculo ativo com empresa.' });
-    }
-
-    let queryEquipe = supabaseAdmin
-      .from('usuarios')
-      .select('id, nome, email, cargo, cpf, data_nascimento, empresa, empresa_id, regiao, data_cadastro, ativo');
-
-    if (adminLogado.empresa_id) {
-      queryEquipe = queryEquipe.eq('empresa_id', adminLogado.empresa_id);
-    } else {
-      queryEquipe = queryEquipe.eq('empresa', adminLogado.empresa);
-    }
+    const colunas = incluirDadosSensiveis ? COLUNAS_EQUIPE_ADMIN : COLUNAS_EQUIPE_BASICA;
+    const queryEquipe = aplicarEscopoEmpresa(
+      supabaseAdmin.from('usuarios').select(colunas),
+      solicitante
+    );
 
     const { data: equipe, error: erroEquipe } = await queryEquipe.order('nome', { ascending: true });
 
@@ -680,7 +747,11 @@ async function listarEquipeDaEmpresa(req, res) {
       return res.status(400).json({ error: erroEquipe.message });
     }
 
-    return res.status(200).json(equipe || []);
+    const equipeSanitizada = (equipe || []).map((membro) =>
+      sanitizarMembroEquipe(membro, incluirDadosSensiveis)
+    );
+
+    return res.status(200).json(equipeSanitizada);
   } catch (err) {
     console.error('Erro interno ao listar equipa:', err);
     return res.status(500).json({ error: 'Erro interno no servidor.' });
@@ -693,34 +764,18 @@ router.get('/', autenticarToken, listarEquipeDaEmpresa);
 router.patch('/status/:id', autenticarToken, async (req, res) => {
   const { id } = req.params;
   const { ativo } = req.body;
-  const adminId = req.user?.id || req.user?.sub;
 
   try {
-    const { data: adminLogado } = await supabaseAdmin
-      .from('usuarios')
-      .select('cargo, empresa, empresa_id, email, ativo')
-      .eq('id', adminId)
-      .maybeSingle();
-
-    if (!adminLogado || adminLogado.ativo === false) {
-      return res.status(403).json({ error: 'Sessão de administrador inválida ou inativa.' });
+    const authCheck = await obterSolicitanteAutorizado(req, 'equipe:status');
+    if (authCheck.erroStatus) {
+      return res.status(authCheck.erroStatus).json({ error: authCheck.erroMsg });
     }
+    const adminLogado = authCheck.solicitante;
 
-    const cargoAdmin = (adminLogado.cargo || '').toLowerCase();
-    if (cargoAdmin !== 'administrador' && cargoAdmin !== 'admin') {
-      return res.status(403).json({ error: 'Acesso negado: apenas administradores podem alterar o status.' });
-    }
-
-    let queryFunc = supabaseAdmin
-      .from('usuarios')
-      .select('id, empresa, empresa_id, email')
-      .eq('id', id);
-
-    if (adminLogado.empresa_id) {
-      queryFunc = queryFunc.eq('empresa_id', adminLogado.empresa_id);
-    } else {
-      queryFunc = queryFunc.eq('empresa', adminLogado.empresa);
-    }
+    const queryFunc = aplicarEscopoEmpresa(
+      supabaseAdmin.from('usuarios').select('id, empresa, empresa_id, email').eq('id', id),
+      adminLogado
+    );
 
     const { data: funcionario, error: erroBusca } = await queryFunc.maybeSingle();
 
@@ -732,10 +787,12 @@ router.patch('/status/:id', autenticarToken, async (req, res) => {
       return res.status(400).json({ error: 'Não é permitido desativar a sua própria conta ativa.' });
     }
 
-    const { error: erroUpdate } = await supabaseAdmin
-      .from('usuarios')
-      .update({ ativo: Boolean(ativo) })
-      .eq('id', id);
+    const queryUpdate = aplicarEscopoEmpresa(
+      supabaseAdmin.from('usuarios').update({ ativo: Boolean(ativo) }).eq('id', id),
+      adminLogado
+    );
+
+    const { error: erroUpdate } = await queryUpdate;
 
     if (erroUpdate) {
       return res.status(400).json({ error: erroUpdate.message });
@@ -756,8 +813,7 @@ router.patch('/status/:id', autenticarToken, async (req, res) => {
 });
 
 router.post('/cadastrar', autenticarToken, async (req, res) => {
-  const { nome, cnpj, regiao, cpf, data_nascimento, email, cargo, senha } = req.body;
-  const adminId = req.user?.id || req.user?.sub || req.user?.userId;
+  const { nome, regiao, cpf, data_nascimento, email, cargo, senha } = req.body;
 
   if (!nome || !email || !senha) {
     return res.status(400).json({ error: 'Preencha todos os campos obrigatórios (nome, email e senha).' });
@@ -772,24 +828,23 @@ router.post('/cadastrar', autenticarToken, async (req, res) => {
   let novoAuthId = null;
 
   try {
-    const { data: admin, error: erroAdmin } = await supabaseAdmin
-      .from('usuarios')
-      .select('id, cargo, role, empresa, empresa_id, cnpj, regiao, ativo')
-      .eq('id', adminId)
-      .maybeSingle();
-
-    if (erroAdmin || !admin || admin.ativo === false) {
-      return res.status(403).json({ error: 'Sessão de administrador inválida ou inativa.' });
+    const authCheck = await obterSolicitanteAutorizado(req, 'equipe:cadastrar');
+    if (authCheck.erroStatus) {
+      return res.status(authCheck.erroStatus).json({ error: authCheck.erroMsg });
     }
+    const admin = authCheck.solicitante;
 
-    const cargoAdmin = (admin.cargo || admin.role || '').toLowerCase();
-    if (cargoAdmin !== 'administrador' && cargoAdmin !== 'admin') {
-      return res.status(403).json({ error: 'Acesso negado: apenas administradores podem cadastrar funcionários.' });
-    }
-
+    // Empresa, empresa_id e CNPJ são sempre derivados da sessão autorizada do administrador
     const emailLimpo = normalizarEmail(email);
     const empresaVinculada = admin.empresa;
     const empresaIdVinculado = admin.empresa_id || null;
+    const cnpjVinculado = admin.cnpj || '';
+    const regiaoVinculada = regiao || admin.regiao || 'Nacional / PR';
+    const cargoNormalizado = ['operador', 'operator'].includes(normalizarCargo(cargo))
+      ? 'operador'
+      : ['administrador', 'admin'].includes(normalizarCargo(cargo))
+        ? 'administrador'
+        : 'operador';
 
     const { data: authData, error: authError } = await supabaseAdmin.auth.admin.createUser({
       email: emailLimpo,
@@ -799,9 +854,9 @@ router.post('/cadastrar', autenticarToken, async (req, res) => {
         nome,
         empresa: empresaVinculada,
         empresa_id: empresaIdVinculado,
-        cnpj: cnpj || admin.cnpj,
-        regiao: regiao || admin.regiao,
-        cargo: cargo || 'operador',
+        cnpj: cnpjVinculado,
+        regiao: regiaoVinculada,
+        cargo: cargoNormalizado,
       },
     });
 
@@ -820,12 +875,12 @@ router.post('/cadastrar', autenticarToken, async (req, res) => {
             nome,
             empresa: empresaVinculada,
             ...(empresaIdVinculado ? { empresa_id: empresaIdVinculado } : {}),
-            cnpj: cnpj || admin.cnpj,
-            regiao: regiao || admin.regiao,
+            cnpj: cnpjVinculado,
+            regiao: regiaoVinculada,
             cpf: cpf || null,
             data_nascimento: data_nascimento || null,
             email: emailLimpo,
-            cargo: cargo || 'operador',
+            cargo: cargoNormalizado,
             data_cadastro: new Date().toISOString(),
             ativo: true,
           },
@@ -867,27 +922,17 @@ router.post('/cadastrar', autenticarToken, async (req, res) => {
 
 router.delete('/excluir', autenticarToken, async (req, res) => {
   const { nome, cpf, email, senha_admin } = req.body;
-  const adminId = req.user?.id || req.user?.sub || req.user?.userId;
 
   if (!nome || !cpf || !email || !senha_admin) {
     return res.status(400).json({ error: 'Preencha todos os campos obrigatórios para confirmar a exclusão.' });
   }
 
   try {
-    const { data: admin, error: erroAdmin } = await supabaseAdmin
-      .from('usuarios')
-      .select('id, email, cargo, role, empresa, empresa_id, ativo')
-      .eq('id', adminId)
-      .maybeSingle();
-
-    if (erroAdmin || !admin || admin.ativo === false) {
-      return res.status(403).json({ error: 'Sessão de administrador inválida ou inativa.' });
+    const authCheck = await obterSolicitanteAutorizado(req, 'equipe:excluir');
+    if (authCheck.erroStatus) {
+      return res.status(authCheck.erroStatus).json({ error: authCheck.erroMsg });
     }
-
-    const cargoAdmin = (admin.cargo || admin.role || '').toLowerCase();
-    if (cargoAdmin !== 'administrador' && cargoAdmin !== 'admin') {
-      return res.status(403).json({ error: 'Acesso negado: apenas administradores podem excluir funcionários.' });
-    }
+    const admin = authCheck.solicitante;
 
     if (!admin.email) {
       return res.status(401).json({ error: 'E-mail do administrador não encontrado para reautenticação.' });
@@ -906,20 +951,17 @@ router.delete('/excluir', autenticarToken, async (req, res) => {
       return res.status(400).json({ error: 'Não é permitido excluir a própria conta de administrador ativa.' });
     }
 
-    let queryFunc = supabaseAdmin
-      .from('usuarios')
-      .select('id, email, empresa, empresa_id')
-      .ilike('nome', nome.trim())
-      .eq('cpf', cpf.trim())
-      .ilike('email', email.trim());
+    const queryBusca = aplicarEscopoEmpresa(
+      supabaseAdmin
+        .from('usuarios')
+        .select('id, email, empresa, empresa_id')
+        .ilike('nome', nome.trim())
+        .eq('cpf', cpf.trim())
+        .ilike('email', email.trim()),
+      admin
+    );
 
-    if (admin.empresa_id) {
-      queryFunc = queryFunc.eq('empresa_id', admin.empresa_id);
-    } else if (admin.empresa) {
-      queryFunc = queryFunc.eq('empresa', admin.empresa);
-    }
-
-    const { data: funcionario, error: erroBusca } = await queryFunc.maybeSingle();
+    const { data: funcionario, error: erroBusca } = await queryBusca.maybeSingle();
 
     if (erroBusca || !funcionario) {
       return res.status(404).json({
@@ -932,10 +974,12 @@ router.delete('/excluir', autenticarToken, async (req, res) => {
       email: funcionario.email,
     });
 
-    const { error: erroExclusao } = await supabaseAdmin
-      .from('usuarios')
-      .delete()
-      .eq('id', funcionario.id);
+    const queryExclusao = aplicarEscopoEmpresa(
+      supabaseAdmin.from('usuarios').delete().eq('id', funcionario.id),
+      admin
+    );
+
+    const { error: erroExclusao } = await queryExclusao;
 
     if (erroExclusao) {
       return res.status(400).json({ error: erroExclusao.message });

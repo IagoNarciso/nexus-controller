@@ -1,6 +1,15 @@
 let isRedirectingDashboard = false;
 let dashboardRefreshInterval = null;
 
+function criarElemento(tag, className = '', textContent = null) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (textContent !== null && textContent !== undefined) {
+    el.textContent = String(textContent);
+  }
+  return el;
+}
+
 // Função centralizada para requisições autenticadas e prevenção de loop 401 no Dashboard
 async function fetchSeguraDashboard(url, options = {}) {
   const token =
@@ -93,7 +102,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (userNameElem) userNameElem.textContent = nomeCompleto;
   if (welcomeNameElem) welcomeNameElem.textContent = nomeCompleto.split(' ')[0];
 
-  // Capturar e exibir o nome da empresa
   if (nomeEmpresaElem) {
     const nomeDaEmpresa =
       localStorage.getItem('nexus_user_empresa') ||
@@ -130,7 +138,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (logoutBtn) logoutBtn.addEventListener('click', realizarLogout);
   if (topbarLogoutBtn) topbarLogoutBtn.addEventListener('click', realizarLogout);
 
-  // 4. Configurar o Dropdown Customizado de Histórico Mensal
+  // 4. Configurar o Dropdown Customizado de Histórico Mensal via DOM
   const btnFiltroMes = document.getElementById('btnFiltroMes');
   const dropdownFiltroMes = document.getElementById('dropdownFiltroMes');
   const listaOpcoesMes = document.getElementById('listaOpcoesMes');
@@ -142,21 +150,40 @@ document.addEventListener('DOMContentLoaded', async () => {
   window.periodoGraficoAtivo = '7';
 
   if (btnFiltroMes && dropdownFiltroMes && listaOpcoesMes) {
-    // Abrir/Fechar dropdown ao clicar no botão
     btnFiltroMes.addEventListener('click', (e) => {
       e.stopPropagation();
       dropdownFiltroMes.classList.toggle('hidden');
     });
 
-    // Fechar ao clicar fora
     document.addEventListener('click', () => {
       dropdownFiltroMes.classList.add('hidden');
     });
 
     const nomesMeses = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
-    let opcoesHTML = '';
+    const fragmentoOpcoes = document.createDocumentFragment();
 
-    // Gera os últimos 6 meses dinamicamente a partir da data atual
+    const criarBotaoOpcaoMes = (valor, rotulo, classeExtra = 'text-slate-700 dark:text-slate-300 font-medium') => {
+      const btn = criarElemento(
+        'button',
+        `opcao-mes w-full text-left px-4 py-2 hover:bg-slate-50 dark:hover:bg-[#172722] ${classeExtra} transition-colors flex items-center justify-between cursor-pointer`
+      );
+      btn.type = 'button';
+      btn.dataset.valor = valor;
+      btn.dataset.rotulo = rotulo;
+
+      const spanRotulo = criarElemento('span', '', rotulo);
+      btn.appendChild(spanRotulo);
+
+      btn.addEventListener('click', () => {
+        if (labelMesAtual) labelMesAtual.textContent = rotulo;
+        dropdownFiltroMes.classList.add('hidden');
+        window.mesFiltroAtivo = valor;
+        carregarDadosDashboard(window.mesFiltroAtivo, window.periodoGraficoAtivo, false);
+      });
+
+      return btn;
+    };
+
     for (let i = 0; i < 6; i++) {
       const d = new Date(dataHoje.getFullYear(), dataHoje.getMonth() - i, 1);
       const valor = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -174,37 +201,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         labelMesAtual.textContent = rotulo;
       }
 
-      opcoesHTML += `
-        <button type="button" data-valor="${valor}" data-rotulo="${rotulo}" class="opcao-mes w-full text-left px-4 py-2 hover:bg-slate-50 dark:hover:bg-[#172722] text-slate-700 dark:text-slate-300 font-medium transition-colors flex items-center justify-between cursor-pointer">
-          <span>${rotulo}</span>
-        </button>`;
+      fragmentoOpcoes.appendChild(criarBotaoOpcaoMes(valor, rotulo));
     }
 
-    opcoesHTML += `
-      <div class="border-t border-slate-100 dark:border-[#1C2C26] my-1"></div>
-      <button type="button" data-valor="todos" data-rotulo="Todo o histórico" class="opcao-mes w-full text-left px-4 py-2 hover:bg-slate-50 dark:hover:bg-[#172722] text-emerald-600 dark:text-emerald-400 font-bold transition-colors flex items-center justify-between cursor-pointer">
-        <span>Todo o histórico</span>
-      </button>`;
+    const divisor = criarElemento('div', 'border-t border-slate-100 dark:border-[#1C2C26] my-1');
+    fragmentoOpcoes.appendChild(divisor);
 
-    listaOpcoesMes.innerHTML = opcoesHTML;
+    fragmentoOpcoes.appendChild(
+      criarBotaoOpcaoMes('todos', 'Todo o histórico', 'text-emerald-600 dark:text-emerald-400 font-bold')
+    );
 
-    // Ação ao selecionar um mês no menu customizado
-    listaOpcoesMes.querySelectorAll('.opcao-mes').forEach((opcao) => {
-      opcao.addEventListener('click', (e) => {
-        const valor = e.currentTarget.getAttribute('data-valor');
-        const rotulo = e.currentTarget.getAttribute('data-rotulo');
-
-        if (labelMesAtual) labelMesAtual.textContent = rotulo;
-        dropdownFiltroMes.classList.add('hidden');
-
-        // Atualiza o estado ativo e dispara o carregamento com indicador visual de loading
-        window.mesFiltroAtivo = valor;
-        carregarDadosDashboard(window.mesFiltroAtivo, window.periodoGraficoAtivo, false);
-      });
-    });
+    listaOpcoesMes.replaceChildren(fragmentoOpcoes);
   }
 
-  // 5. Carregamento Inicial (com loading) e Atualização em Tempo Real a cada 30s (silenciosa)
+  // 5. Carregamento Inicial e Atualização em Tempo Real a cada 30s
   await carregarDadosDashboard(window.mesFiltroAtivo, window.periodoGraficoAtivo, false);
 
   dashboardRefreshInterval = setInterval(() => {
@@ -239,7 +249,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (labelPeriodoMov) labelPeriodoMov.textContent = texto;
         dropdownPeriodoMov.classList.add('hidden');
 
-        // Recarrega os dados do dashboard exibindo feedback de loading
         carregarDadosDashboard(window.mesFiltroAtivo, valor, false);
       });
     });
@@ -260,7 +269,7 @@ function aplicarPreferenciasGlobais() {
       document.body.classList.add('modo-compacto-ativo');
       const estiloCompacto = document.createElement('style');
       estiloCompacto.id = 'estiloModoCompactoGlobal';
-      estiloCompacto.innerHTML = `
+      estiloCompacto.textContent = `
         .modo-compacto-ativo td, .modo-compacto-ativo th {
           padding-top: 6px !important;
           padding-bottom: 6px !important;
@@ -339,22 +348,29 @@ function setupModalSuporte() {
   });
 }
 
+function criarPlaceholderSpinner(corIcone = 'text-emerald-500', texto = 'Carregando...', classeWrapper = 'inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 dark:text-slate-500 animate-pulse') {
+  const wrapper = criarElemento('span', classeWrapper);
+  const icone = criarElemento('i', `fa-solid fa-circle-notch fa-spin ${corIcone}`.trim());
+  wrapper.appendChild(icone);
+  if (texto) {
+    wrapper.appendChild(document.createTextNode(` ${texto}`));
+  }
+  return wrapper;
+}
+
+function criarPlaceholderLista(corIcone, mensagem, extraPadding = 'p-4 bg-slate-50 dark:bg-[#14231E] rounded-xl') {
+  const box = criarElemento(
+    'div',
+    `${extraPadding} text-xs text-slate-400 dark:text-slate-500 flex items-center justify-center gap-2 animate-pulse`
+  );
+  const icone = criarElemento('i', `fa-solid fa-circle-notch fa-spin ${corIcone}`);
+  const span = criarElemento('span', '', mensagem);
+  box.append(icone, span);
+  return box;
+}
+
 // Exibe placeholders animados de carregamento nos cards e listas do Dashboard
 function exibirEstadoCarregamentoDashboard() {
-  const spinnerCard = (corIcone = 'text-emerald-500') => `
-    <span class="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 dark:text-slate-500 animate-pulse">
-      <i class="fa-solid fa-circle-notch fa-spin ${corIcone}"></i> Carregando...
-    </span>
-  `;
-
-  const spinnerResumo = `
-    <span class="inline-flex items-center gap-1.5 text-xs font-normal text-emerald-300/80 animate-pulse">
-      <i class="fa-solid fa-circle-notch fa-spin"></i> Carregando...
-    </span>
-  `;
-
-  const spinnerMini = `<i class="fa-solid fa-circle-notch fa-spin text-xs text-slate-400"></i>`;
-
   const elVendasMes = document.getElementById('cardVendasMes');
   const elGastosMes = document.getElementById('cardGastosMes');
   const elTotalProdutos = document.getElementById('statTotalProdutos');
@@ -362,20 +378,21 @@ function exibirEstadoCarregamentoDashboard() {
   const statBadge = document.getElementById('statEstoqueBaixo');
   const elSaidasMes = document.getElementById('statSaidasMes');
 
-  if (elVendasMes) elVendasMes.innerHTML = spinnerCard('text-emerald-500');
-  if (elGastosMes) elGastosMes.innerHTML = spinnerCard('text-amber-500');
-  if (elTotalProdutos) elTotalProdutos.innerHTML = spinnerCard('text-indigo-500');
-  if (elValorEstoque) elValorEstoque.innerHTML = spinnerCard('text-emerald-500');
-  if (statBadge) statBadge.innerHTML = spinnerCard('text-amber-500');
-  if (elSaidasMes) elSaidasMes.innerHTML = spinnerCard('text-purple-500');
+  if (elVendasMes) elVendasMes.replaceChildren(criarPlaceholderSpinner('text-emerald-500'));
+  if (elGastosMes) elGastosMes.replaceChildren(criarPlaceholderSpinner('text-amber-500'));
+  if (elTotalProdutos) elTotalProdutos.replaceChildren(criarPlaceholderSpinner('text-indigo-500'));
+  if (elValorEstoque) elValorEstoque.replaceChildren(criarPlaceholderSpinner('text-emerald-500'));
+  if (statBadge) statBadge.replaceChildren(criarPlaceholderSpinner('text-amber-500'));
+  if (elSaidasMes) elSaidasMes.replaceChildren(criarPlaceholderSpinner('text-purple-500'));
 
   const elGiroTopo = document.getElementById('resumoGiro');
   const elCoberturaTopo = document.getElementById('resumoCobertura');
   const elPedidosTopo = document.getElementById('resumoPedidos');
+  const classeResumo = 'inline-flex items-center gap-1.5 text-xs font-normal text-emerald-300/80 animate-pulse';
 
-  if (elGiroTopo) elGiroTopo.innerHTML = spinnerResumo;
-  if (elCoberturaTopo) elCoberturaTopo.innerHTML = spinnerResumo;
-  if (elPedidosTopo) elPedidosTopo.innerHTML = spinnerResumo;
+  if (elGiroTopo) elGiroTopo.replaceChildren(criarPlaceholderSpinner('', 'Carregando...', classeResumo));
+  if (elCoberturaTopo) elCoberturaTopo.replaceChildren(criarPlaceholderSpinner('', 'Carregando...', classeResumo));
+  if (elPedidosTopo) elPedidosTopo.replaceChildren(criarPlaceholderSpinner('', 'Carregando...', classeResumo));
 
   const listaMaisVendidos = document.getElementById('listaMaisVendidos');
   const listaMaisCaros = document.getElementById('listaMaisCaros');
@@ -384,39 +401,23 @@ function exibirEstadoCarregamentoDashboard() {
   const containerPercentuais = document.getElementById('listaCategoriasPercentual');
 
   if (listaMaisVendidos) {
-    listaMaisVendidos.innerHTML = `
-      <div class="p-4 bg-slate-50 dark:bg-[#14231E] rounded-xl text-xs text-slate-400 dark:text-slate-500 flex items-center justify-center gap-2 animate-pulse">
-        <i class="fa-solid fa-circle-notch fa-spin text-emerald-500"></i>
-        <span>Carregando mais vendidos...</span>
-      </div>`;
+    listaMaisVendidos.replaceChildren(criarPlaceholderLista('text-emerald-500', 'Carregando mais vendidos...'));
   }
 
   if (listaMaisCaros) {
-    listaMaisCaros.innerHTML = `
-      <div class="p-4 bg-slate-50 dark:bg-[#14231E] rounded-xl text-xs text-slate-400 dark:text-slate-500 flex items-center justify-center gap-2 animate-pulse">
-        <i class="fa-solid fa-circle-notch fa-spin text-indigo-500"></i>
-        <span>Carregando itens de maior valor...</span>
-      </div>`;
+    listaMaisCaros.replaceChildren(criarPlaceholderLista('text-indigo-500', 'Carregando itens de maior valor...'));
   }
 
   if (badgeContainer) {
-    badgeContainer.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin text-[9px]"></i>`;
+    badgeContainer.replaceChildren(criarElemento('i', 'fa-solid fa-circle-notch fa-spin text-[9px]'));
   }
 
   if (listContainer) {
-    listContainer.innerHTML = `
-      <div class="p-4 bg-slate-50 dark:bg-[#14231E] rounded-xl text-xs text-slate-400 dark:text-slate-500 flex items-center justify-center gap-2 animate-pulse">
-        <i class="fa-solid fa-circle-notch fa-spin text-amber-500"></i>
-        <span>Verificando estoque...</span>
-      </div>`;
+    listContainer.replaceChildren(criarPlaceholderLista('text-amber-500', 'Verificando estoque...'));
   }
 
   if (containerPercentuais) {
-    containerPercentuais.innerHTML = `
-      <div class="py-4 text-xs text-slate-400 dark:text-slate-500 flex items-center justify-center gap-2 animate-pulse">
-        <i class="fa-solid fa-circle-notch fa-spin text-emerald-500"></i>
-        <span>Carregando categorias...</span>
-      </div>`;
+    containerPercentuais.replaceChildren(criarPlaceholderLista('text-emerald-500', 'Carregando categorias...', 'py-4'));
   }
 
   const elGiroGlobal = document.getElementById('giroGlobal');
@@ -427,13 +428,13 @@ function exibirEstadoCarregamentoDashboard() {
   const txtSaudavel = document.getElementById('txtEstoqueSaudavel');
   const txtBaixo = document.getElementById('txtAbaixoMinimo');
 
-  if (elGiroGlobal) elGiroGlobal.innerHTML = spinnerMini;
-  if (elMediaPerm) elMediaPerm.innerHTML = spinnerMini;
-  if (elTaxaRuptura) elTaxaRuptura.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin text-xs text-emerald-500"></i>`;
-  if (elSaudeScore) elSaudeScore.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin text-xs"></i>`;
+  if (elGiroGlobal) elGiroGlobal.replaceChildren(criarElemento('i', 'fa-solid fa-circle-notch fa-spin text-xs text-slate-400'));
+  if (elMediaPerm) elMediaPerm.replaceChildren(criarElemento('i', 'fa-solid fa-circle-notch fa-spin text-xs text-slate-400'));
+  if (elTaxaRuptura) elTaxaRuptura.replaceChildren(criarElemento('i', 'fa-solid fa-circle-notch fa-spin text-xs text-emerald-500'));
+  if (elSaudeScore) elSaudeScore.replaceChildren(criarElemento('i', 'fa-solid fa-circle-notch fa-spin text-xs'));
   if (elClassificacao) elClassificacao.textContent = 'Calculando...';
-  if (txtSaudavel) txtSaudavel.innerHTML = spinnerMini;
-  if (txtBaixo) txtBaixo.innerHTML = spinnerMini;
+  if (txtSaudavel) txtSaudavel.replaceChildren(criarElemento('i', 'fa-solid fa-circle-notch fa-spin text-xs text-slate-400'));
+  if (txtBaixo) txtBaixo.replaceChildren(criarElemento('i', 'fa-solid fa-circle-notch fa-spin text-xs text-slate-400'));
 }
 
 // Função unificada para buscar e atualizar as estatísticas do painel via API
@@ -508,7 +509,6 @@ async function carregarDadosDashboard(mesSelecionado = '', periodoGrafico = '7',
       });
     }
 
-    // Exibe o Total de Compras / Gastos (Mês) vindo diretamente e de forma estável do backend
     if (elGastosMes) {
       elGastosMes.textContent = Number(data.totalGastosMes || 0).toLocaleString('pt-BR', {
         style: 'currency',
@@ -594,24 +594,40 @@ async function carregarDadosDashboard(mesSelecionado = '', periodoGrafico = '7',
       dotStatus.className = 'w-2 h-2 rounded-full bg-emerald-500 animate-pulse';
     }
 
+    // Categorias percentuais via DOM (sem innerHTML)
     if (containerPercentuais && data.categorias && data.categorias.percentuais) {
       if (data.categorias.percentuais.length === 0) {
-        containerPercentuais.innerHTML = `<div class="py-4 text-xs text-slate-400 text-center">Sem categorias registradas.</div>`;
+        containerPercentuais.replaceChildren(
+          criarElemento('div', 'py-4 text-xs text-slate-400 text-center', 'Sem categorias registradas.')
+        );
       } else {
         const cores = ['bg-[#0F392B]', 'bg-emerald-500', 'bg-amber-500'];
-        containerPercentuais.innerHTML = data.categorias.percentuais
-          .map(
-            (cat, idx) => `
-          <div class="flex items-center justify-between border-b border-slate-100 dark:border-[#1C2C26] pb-1.5 mt-2">
-            <div class="flex items-center space-x-2">
-              <span class="w-2.5 h-2.5 rounded-full ${cores[idx] || 'bg-slate-400'}"></span>
-              <span class="text-xs text-slate-600 dark:text-slate-300 font-medium">${cat.nome}</span>
-            </div>
-            <span class="text-xs font-bold text-slate-800 dark:text-slate-100">${cat.percentual}%</span>
-          </div>
-        `
-          )
-          .join('');
+        const fragCategorias = document.createDocumentFragment();
+
+        data.categorias.percentuais.forEach((cat, idx) => {
+          const linha = criarElemento(
+            'div',
+            'flex items-center justify-between border-b border-slate-100 dark:border-[#1C2C26] pb-1.5 mt-2'
+          );
+          const ladoEsquerdo = criarElemento('div', 'flex items-center space-x-2');
+          const bolinha = criarElemento('span', `w-2.5 h-2.5 rounded-full ${cores[idx] || 'bg-slate-400'}`);
+          const nomeCat = criarElemento(
+            'span',
+            'text-xs text-slate-600 dark:text-slate-300 font-medium',
+            cat.nome || 'Geral'
+          );
+          const percentual = criarElemento(
+            'span',
+            'text-xs font-bold text-slate-800 dark:text-slate-100',
+            `${cat.percentual}%`
+          );
+
+          ladoEsquerdo.append(bolinha, nomeCat);
+          linha.append(ladoEsquerdo, percentual);
+          fragCategorias.appendChild(linha);
+        });
+
+        containerPercentuais.replaceChildren(fragCategorias);
       }
     }
 
@@ -621,64 +637,102 @@ async function carregarDadosDashboard(mesSelecionado = '', periodoGrafico = '7',
 
     if (listContainer) {
       if (count === 0) {
-        listContainer.innerHTML = `
-          <div class="text-center py-4">
-            <i class="fa-solid fa-circle-check text-emerald-500 text-lg mb-1"></i>
-            <p class="text-xs text-slate-500">Todos os estoques estão normais!</p>
-          </div>
-        `;
+        const boxOk = criarElemento('div', 'text-center py-4');
+        const iconeOk = criarElemento('i', 'fa-solid fa-circle-check text-emerald-500 text-lg mb-1');
+        const textoOk = criarElemento('p', 'text-xs text-slate-500', 'Todos os estoques estão normais!');
+        boxOk.append(iconeOk, textoOk);
+        listContainer.replaceChildren(boxOk);
       } else {
-        listContainer.innerHTML = `
-          <div class="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/50 text-amber-800 dark:text-amber-300 p-3 rounded-xl text-center">
-            <i class="fa-solid fa-triangle-exclamation text-amber-500 text-base mb-1"></i>
-            <p class="text-xs font-bold">${count} item(ns) precisam de reposição</p>
-            <p class="text-[10px] text-amber-700/80 dark:text-amber-400/80 mt-0.5">Consulte a aba de produtos.</p>
-          </div>
-        `;
+        const boxAlerta = criarElemento(
+          'div',
+          'bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/50 text-amber-800 dark:text-amber-300 p-3 rounded-xl text-center'
+        );
+        const iconeAlerta = criarElemento('i', 'fa-solid fa-triangle-exclamation text-amber-500 text-base mb-1');
+        const tituloAlerta = criarElemento('p', 'text-xs font-bold', `${count} item(ns) precisam de reposição`);
+        const subAlerta = criarElemento(
+          'p',
+          'text-[10px] text-amber-700/80 dark:text-amber-400/80 mt-0.5',
+          'Consulte a aba de produtos.'
+        );
+        boxAlerta.append(iconeAlerta, tituloAlerta, subAlerta);
+        listContainer.replaceChildren(boxAlerta);
       }
     }
 
+    // Ranking de produtos mais caros via DOM (sem innerHTML)
     if (listaMaisCaros) {
       if (!data.maisCaros || data.maisCaros.length === 0) {
-        listaMaisCaros.innerHTML = `<div class="p-3 bg-slate-50 dark:bg-[#14231E] rounded-xl text-xs text-slate-400 text-center">Nenhum produto cadastrado.</div>`;
-      } else {
-        listaMaisCaros.innerHTML = data.maisCaros
-          .map(
-            (p) => `
-          <div class="flex items-center justify-between p-2.5 bg-slate-50 dark:bg-[#14231E] rounded-xl text-xs">
-            <span class="font-semibold text-slate-700 dark:text-slate-200">${p.nome}</span>
-            <span class="font-bold text-indigo-600 dark:text-indigo-400">R$ ${Number(p.preco_venda || p.preco || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
-          </div>
-        `
+        listaMaisCaros.replaceChildren(
+          criarElemento(
+            'div',
+            'p-3 bg-slate-50 dark:bg-[#14231E] rounded-xl text-xs text-slate-400 text-center',
+            'Nenhum produto cadastrado.'
           )
-          .join('');
+        );
+      } else {
+        const fragCaros = document.createDocumentFragment();
+        data.maisCaros.forEach((p) => {
+          const item = criarElemento(
+            'div',
+            'flex items-center justify-between p-2.5 bg-slate-50 dark:bg-[#14231E] rounded-xl text-xs'
+          );
+          const nomeProd = criarElemento('span', 'font-semibold text-slate-700 dark:text-slate-200', p.nome || '');
+          const valorFormatado = Number(p.preco_venda || p.preco || 0).toLocaleString('pt-BR', {
+            minimumFractionDigits: 2
+          });
+          const precoProd = criarElemento(
+            'span',
+            'font-bold text-indigo-600 dark:text-indigo-400',
+            `R$ ${valorFormatado}`
+          );
+
+          item.append(nomeProd, precoProd);
+          fragCaros.appendChild(item);
+        });
+        listaMaisCaros.replaceChildren(fragCaros);
       }
     }
 
+    // Ranking de produtos mais vendidos via DOM (sem innerHTML)
     if (listaMaisVendidos) {
       if (
         !data.maisVendidos ||
         data.maisVendidos.length === 0 ||
         data.maisVendidos.every((p) => p.totalVendido === 0)
       ) {
-        listaMaisVendidos.innerHTML = `<div class="p-3 bg-slate-50 dark:bg-[#14231E] rounded-xl text-xs text-slate-400 text-center">Sem registros de vendas neste período.</div>`;
-      } else {
-        listaMaisVendidos.innerHTML = data.maisVendidos
-          .map(
-            (p) => `
-          <div class="flex items-center justify-between p-2.5 bg-slate-50 dark:bg-[#14231E] rounded-xl text-xs">
-            <span class="font-semibold text-slate-700 dark:text-slate-200">${p.nome}</span>
-            <span class="font-bold text-emerald-600 dark:text-emerald-400">${p.totalVendido} un. vendidas</span>
-          </div>
-        `
+        listaMaisVendidos.replaceChildren(
+          criarElemento(
+            'div',
+            'p-3 bg-slate-50 dark:bg-[#14231E] rounded-xl text-xs text-slate-400 text-center',
+            'Sem registros de vendas neste período.'
           )
-          .join('');
+        );
+      } else {
+        const fragVendidos = document.createDocumentFragment();
+        data.maisVendidos.forEach((p) => {
+          const item = criarElemento(
+            'div',
+            'flex items-center justify-between p-2.5 bg-slate-50 dark:bg-[#14231E] rounded-xl text-xs'
+          );
+          const nomeProd = criarElemento('span', 'font-semibold text-slate-700 dark:text-slate-200', p.nome || '');
+          const qtdVendida = criarElemento(
+            'span',
+            'font-bold text-emerald-600 dark:text-emerald-400',
+            `${p.totalVendido} un. vendidas`
+          );
+
+          item.append(nomeProd, qtdVendida);
+          fragVendidos.appendChild(item);
+        });
+        listaMaisVendidos.replaceChildren(fragVendidos);
       }
     }
   } catch (error) {
     console.error('Erro ao carregar estatísticas do dashboard:', error);
     if (listContainer) {
-      listContainer.innerHTML = `<p class="text-xs text-slate-400 text-center py-4">Status de estoque em monitoramento.</p>`;
+      listContainer.replaceChildren(
+        criarElemento('p', 'text-xs text-slate-400 text-center py-4', 'Status de estoque em monitoramento.')
+      );
     }
     if (txtStatus) {
       txtStatus.textContent = 'Offline';
@@ -703,12 +757,19 @@ async function carregarNotificacoesTopo() {
   } catch (e) {}
 
   if (!alertasAtivos) {
-    lista.innerHTML = `
-      <div class="p-4 text-center">
-        <p class="text-xs font-semibold text-slate-500 dark:text-slate-400">Alertas visuais desativados</p>
-        <p class="text-[10px] text-slate-400 dark:text-slate-500 mt-0.5">Pode reativá-los na página de Configurações.</p>
-      </div>
-    `;
+    const box = criarElemento('div', 'p-4 text-center');
+    const titulo = criarElemento(
+      'p',
+      'text-xs font-semibold text-slate-500 dark:text-slate-400',
+      'Alertas visuais desativados'
+    );
+    const sub = criarElemento(
+      'p',
+      'text-[10px] text-slate-400 dark:text-slate-500 mt-0.5',
+      'Pode reativá-los na página de Configurações.'
+    );
+    box.append(titulo, sub);
+    lista.replaceChildren(box);
     document.getElementById('dotNotificacao')?.classList.add('hidden');
     return;
   }
@@ -728,28 +789,50 @@ async function carregarNotificacoesTopo() {
       });
 
       if (criticos.length === 0) {
-        lista.innerHTML = `<div class="p-4 text-center text-xs text-slate-400 font-medium">Nenhum alerta pendente. Tudo em ordem!</div>`;
+        lista.replaceChildren(
+          criarElemento(
+            'div',
+            'p-4 text-center text-xs text-slate-400 font-medium',
+            'Nenhum alerta pendente. Tudo em ordem!'
+          )
+        );
         document.getElementById('dotNotificacao')?.classList.add('hidden');
         return;
       }
 
       document.getElementById('dotNotificacao')?.classList.remove('hidden');
-      lista.innerHTML = criticos
-        .map(
-          (p) => `
-        <div class="p-3 hover:bg-slate-50 dark:hover:bg-[#15241F] transition-colors flex items-center justify-between border-b border-slate-100 dark:border-[#1C2C26] last:border-0">
-          <div>
-            <p class="font-semibold text-slate-800 dark:text-slate-200 text-xs">${p.nome}</p>
-            <p class="text-[10px] text-amber-600 dark:text-amber-400 font-medium">Estoque crítico: apenas ${p.estoque ?? p.quantidade ?? 0} un.</p>
-          </div>
-          <span class="px-2 py-0.5 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 rounded-md text-[10px] font-bold border border-amber-200/50">Atenção</span>
-        </div>
-      `
-        )
-        .join('');
+      const fragNotif = document.createDocumentFragment();
+
+      criticos.forEach((p) => {
+        const linha = criarElemento(
+          'div',
+          'p-3 hover:bg-slate-50 dark:hover:bg-[#15241F] transition-colors flex items-center justify-between border-b border-slate-100 dark:border-[#1C2C26] last:border-0'
+        );
+        const info = criarElemento('div');
+        const nomeProd = criarElemento('p', 'font-semibold text-slate-800 dark:text-slate-200 text-xs', p.nome || '');
+        const estoqueAtual = p.estoque ?? p.quantidade ?? 0;
+        const detalhe = criarElemento(
+          'p',
+          'text-[10px] text-amber-600 dark:text-amber-400 font-medium',
+          `Estoque crítico: apenas ${estoqueAtual} un.`
+        );
+        const badge = criarElemento(
+          'span',
+          'px-2 py-0.5 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 rounded-md text-[10px] font-bold border border-amber-200/50',
+          'Atenção'
+        );
+
+        info.append(nomeProd, detalhe);
+        linha.append(info, badge);
+        fragNotif.appendChild(linha);
+      });
+
+      lista.replaceChildren(fragNotif);
     }
   } catch (err) {
-    lista.innerHTML = `<div class="p-4 text-center text-xs text-rose-500 font-medium">Erro ao carregar notificações.</div>`;
+    lista.replaceChildren(
+      criarElemento('div', 'p-4 text-center text-xs text-rose-500 font-medium', 'Erro ao carregar notificações.')
+    );
   }
 }
 
@@ -813,59 +896,8 @@ function renderizarGraficoMovimentacao(dadosOrigem, periodo = '7') {
       },
       scales: {
         y: {
-          beginAtZero: true,
-          border: { display: false },
-          grid: { color: '#F1F5F9' },
-          ticks: {
-            color: '#94A3B8',
-            font: { size: 11 },
-            precision: 0
-          }
-        },
-        x: {
-          border: { color: '#E2E8F0' },
-          grid: { display: false },
-          ticks: { color: '#94A3B8', font: { size: 11 } }
+          beginAtZero: true
         }
-      }
-    }
-  });
-}
-
-function renderizarGraficoCategoria(dadosCat = null) {
-  const chartCanvas = document.getElementById('categoriaChart');
-  if (!chartCanvas || typeof Chart === 'undefined') return;
-
-  const ctx = chartCanvas.getContext('2d');
-
-  if (window.categoriaChartInstance) {
-    window.categoriaChartInstance.destroy();
-  }
-
-  const labels = dadosCat?.labels?.length ? dadosCat.labels : ['Sem dados'];
-  const values = dadosCat?.values?.length ? dadosCat.values : [1];
-
-  window.categoriaChartInstance = new Chart(ctx, {
-    type: 'doughnut',
-    data: {
-      labels: labels,
-      datasets: [
-        {
-          data: values,
-          backgroundColor: dadosCat?.values?.length
-            ? ['#0F392B', '#10B981', '#F59E0B', '#6366F1', '#EC4899']
-            : ['#E2E8F0'],
-          borderWidth: 0,
-          hoverOffset: 4
-        }
-      ]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      cutout: '75%',
-      plugins: {
-        legend: { display: false }
       }
     }
   });

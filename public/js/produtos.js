@@ -1,10 +1,19 @@
 let isRedirectingProdutos = false;
 
+function criarElementoProd(tag, className = '', textContent = null) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (textContent !== null && textContent !== undefined) {
+    el.textContent = String(textContent);
+  }
+  return el;
+}
+
 // Função centralizada para requisições autenticadas e prevenção de loop 401
 async function fetchSeguraProdutos(url, options = {}) {
-  const token = 
-    localStorage.getItem('token') || 
-    localStorage.getItem('access_token') || 
+  const token =
+    localStorage.getItem('token') ||
+    localStorage.getItem('access_token') ||
     localStorage.getItem('nexus_token');
 
   if (!token) {
@@ -167,7 +176,7 @@ function aplicarPreferenciasGlobais() {
       document.body.classList.add('modo-compacto-ativo');
       const estiloCompacto = document.createElement('style');
       estiloCompacto.id = 'estiloModoCompactoGlobal';
-      estiloCompacto.innerHTML = `
+      estiloCompacto.textContent = `
         .modo-compacto-ativo td, .modo-compacto-ativo th {
           padding-top: 6px !important;
           padding-bottom: 6px !important;
@@ -191,9 +200,9 @@ function aplicarRestricaoAprovacoesProdutos() {
   try {
     userObj = JSON.parse(
       localStorage.getItem('nexus_user') ||
-      localStorage.getItem('user') ||
-      localStorage.getItem('usuario') ||
-      '{}'
+        localStorage.getItem('user') ||
+        localStorage.getItem('usuario') ||
+        '{}'
     );
   } catch (e) {}
 
@@ -214,7 +223,8 @@ function aplicarRestricaoAprovacoesProdutos() {
       containerTab.style.display = 'none';
     }
 
-    const secaoAprovacoes = document.getElementById('secaoAprovacoes') || document.getElementById('secaoAprovacoesContainer');
+    const secaoAprovacoes =
+      document.getElementById('secaoAprovacoes') || document.getElementById('secaoAprovacoesContainer');
     if (secaoAprovacoes) {
       secaoAprovacoes.style.display = 'none';
     }
@@ -225,9 +235,9 @@ async function inicializarPaginaProdutos() {
   aplicarPreferenciasGlobais();
   aplicarRestricaoAprovacoesProdutos();
 
-  const token = 
-    localStorage.getItem('token') || 
-    localStorage.getItem('access_token') || 
+  const token =
+    localStorage.getItem('token') ||
+    localStorage.getItem('access_token') ||
     localStorage.getItem('nexus_token');
 
   const userString = localStorage.getItem('nexus_user');
@@ -268,7 +278,7 @@ async function inicializarPaginaProdutos() {
 
   await carregarFornecedoresSugestao();
   await carregarProdutos();
-  
+
   let userObj = {};
   try {
     userObj = JSON.parse(localStorage.getItem('nexus_user') || '{}');
@@ -413,22 +423,27 @@ function atualizarDatalistsModal() {
     const nomesDosProdutos = produtosCache.map((p) => (p.fornecedor || '').trim()).filter(Boolean);
     const todosFornecedores = [...new Set([...nomesDaApi, ...nomesDosProdutos])].sort();
 
-    datalistForn.innerHTML = todosFornecedores
-      .map((forn) => `<option value="${forn.replace(/"/g, '&quot;')}"></option>`)
-      .join('');
+    const fragForn = document.createDocumentFragment();
+    todosFornecedores.forEach((forn) => {
+      const opt = document.createElement('option');
+      opt.value = forn;
+      fragForn.appendChild(opt);
+    });
+    datalistForn.replaceChildren(fragForn);
   }
 
-  // Preenche dinamicamente as sugestões de categorias existentes
   if (datalistCat) {
-    const categoriasUnicas = [...new Set(
-      produtosCache
-        .map((p) => (p.categoria || '').trim())
-        .filter(Boolean)
-    )].sort();
+    const categoriasUnicas = [
+      ...new Set(produtosCache.map((p) => (p.categoria || '').trim()).filter(Boolean))
+    ].sort();
 
-    datalistCat.innerHTML = categoriasUnicas
-      .map((cat) => `<option value="${cat.replace(/"/g, '&quot;')}"></option>`)
-      .join('');
+    const fragCat = document.createDocumentFragment();
+    categoriasUnicas.forEach((cat) => {
+      const opt = document.createElement('option');
+      opt.value = cat;
+      fragCat.appendChild(opt);
+    });
+    datalistCat.replaceChildren(fragCat);
   }
 }
 
@@ -482,12 +497,19 @@ async function carregarNotificacoesTopo() {
   } catch (e) {}
 
   if (!alertasAtivos) {
-    lista.innerHTML = `
-      <div class="p-4 text-center">
-        <p class="text-xs font-semibold text-slate-500 dark:text-slate-400">Alertas visuais desativados</p>
-        <p class="text-[10px] text-slate-400 dark:text-slate-500 mt-0.5">Pode reativá-los na página de Configurações.</p>
-      </div>
-    `;
+    const box = criarElementoProd('div', 'p-4 text-center');
+    const titulo = criarElementoProd(
+      'p',
+      'text-xs font-semibold text-slate-500 dark:text-slate-400',
+      'Alertas visuais desativados'
+    );
+    const sub = criarElementoProd(
+      'p',
+      'text-[10px] text-slate-400 dark:text-slate-500 mt-0.5',
+      'Pode reativá-los na página de Configurações.'
+    );
+    box.append(titulo, sub);
+    lista.replaceChildren(box);
     document.getElementById('dotNotificacao')?.classList.add('hidden');
     return;
   }
@@ -509,28 +531,50 @@ async function carregarNotificacoesTopo() {
       });
 
       if (criticos.length === 0) {
-        lista.innerHTML = `<div class="p-4 text-center text-xs text-slate-400 font-medium">Nenhum alerta pendente. Tudo em ordem!</div>`;
+        lista.replaceChildren(
+          criarElementoProd(
+            'div',
+            'p-4 text-center text-xs text-slate-400 font-medium',
+            'Nenhum alerta pendente. Tudo em ordem!'
+          )
+        );
         document.getElementById('dotNotificacao')?.classList.add('hidden');
         return;
       }
 
       document.getElementById('dotNotificacao')?.classList.remove('hidden');
-      lista.innerHTML = criticos
-        .map(
-          (p) => `
-        <div class="p-3 hover:bg-slate-50 dark:hover:bg-[#15241F] transition-colors flex items-center justify-between border-b border-slate-100 dark:border-[#1C2C26] last:border-0">
-          <div>
-            <p class="font-semibold text-slate-800 dark:text-slate-200 text-xs">${p.nome}</p>
-            <p class="text-[10px] text-amber-600 dark:text-amber-400 font-medium">Estoque crítico: apenas ${p.estoque ?? p.quantidade ?? 0} un.</p>
-          </div>
-          <span class="px-2 py-0.5 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 rounded-md text-[10px] font-bold border border-amber-200/50">Atenção</span>
-        </div>
-      `
-        )
-        .join('');
+      const frag = document.createDocumentFragment();
+
+      criticos.forEach((p) => {
+        const linha = criarElementoProd(
+          'div',
+          'p-3 hover:bg-slate-50 dark:hover:bg-[#15241F] transition-colors flex items-center justify-between border-b border-slate-100 dark:border-[#1C2C26] last:border-0'
+        );
+        const info = criarElementoProd('div');
+        const nomeProd = criarElementoProd('p', 'font-semibold text-slate-800 dark:text-slate-200 text-xs', p.nome || '');
+        const estoqueAtual = p.estoque ?? p.quantidade ?? 0;
+        const detalhe = criarElementoProd(
+          'p',
+          'text-[10px] text-amber-600 dark:text-amber-400 font-medium',
+          `Estoque crítico: apenas ${estoqueAtual} un.`
+        );
+        const badge = criarElementoProd(
+          'span',
+          'px-2 py-0.5 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 rounded-md text-[10px] font-bold border border-amber-200/50',
+          'Atenção'
+        );
+
+        info.append(nomeProd, detalhe);
+        linha.append(info, badge);
+        frag.appendChild(linha);
+      });
+
+      lista.replaceChildren(frag);
     }
   } catch (err) {
-    lista.innerHTML = `<div class="p-4 text-center text-xs text-rose-500 font-medium">Erro ao carregar notificações.</div>`;
+    lista.replaceChildren(
+      criarElementoProd('div', 'p-4 text-center text-xs text-rose-500 font-medium', 'Erro ao carregar notificações.')
+    );
   }
 }
 
@@ -623,13 +667,18 @@ async function carregarProdutosPendentes() {
   }
 }
 
-// Configura o cabeçalho de "Selecionar todos" e remove o campo numérico antigo de Qtd
 function prepararInterfaceCheckboxesAprovacao(tbody) {
   const inputQtd = document.getElementById('inputQtdLote');
   if (inputQtd) {
     const containerQtd = inputQtd.parentElement;
     if (containerQtd && containerQtd.id !== 'containerAcoesEmMassa') {
-      containerQtd.innerHTML = `<span id="contadorSelecionadosLote" class="text-xs font-semibold text-slate-500 dark:text-slate-400 px-2">0 selecionado(s)</span>`;
+      const spanCont = criarElementoProd(
+        'span',
+        'text-xs font-semibold text-slate-500 dark:text-slate-400 px-2',
+        '0 selecionado(s)'
+      );
+      spanCont.id = 'contadorSelecionadosLote';
+      containerQtd.replaceChildren(spanCont);
     } else {
       inputQtd.classList.add('hidden');
     }
@@ -640,18 +689,20 @@ function prepararInterfaceCheckboxesAprovacao(tbody) {
   const primeiroTh = tabela?.querySelector('thead tr th:first-child');
 
   if (primeiroTh && !document.getElementById('checkTodosAprovacoes')) {
-    primeiroTh.innerHTML = `
-      <label class="inline-flex items-center space-x-3 cursor-pointer select-none">
-        <input type="checkbox" id="checkTodosAprovacoes" class="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-[#0F392B] focus:ring-emerald-500 cursor-pointer accent-[#0F392B] dark:accent-emerald-500">
-        <span>PRODUTO</span>
-      </label>
-    `;
+    const label = criarElementoProd('label', 'inline-flex items-center space-x-3 cursor-pointer select-none');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.id = 'checkTodosAprovacoes';
+    cb.className =
+      'w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-[#0F392B] focus:ring-emerald-500 cursor-pointer accent-[#0F392B] dark:accent-emerald-500';
+    const spanTxt = criarElementoProd('span', '', 'PRODUTO');
+    label.append(cb, spanTxt);
+    primeiroTh.replaceChildren(label);
 
-    const checkTodos = document.getElementById('checkTodosAprovacoes');
-    checkTodos?.addEventListener('change', (e) => {
+    cb.addEventListener('change', (e) => {
       const isChecked = e.target.checked;
-      document.querySelectorAll('.check-item-aprovacao').forEach((cb) => {
-        cb.checked = isChecked;
+      document.querySelectorAll('.check-item-aprovacao').forEach((itemCb) => {
+        itemCb.checked = isChecked;
       });
       atualizarEstadoSelecaoAprovacoes();
     });
@@ -719,12 +770,13 @@ async function renderizarTabelaAprovacoes(pendentes) {
 
   let qtdSolicitacoes = 0;
   try {
-    const token = localStorage.getItem('token') || localStorage.getItem('access_token') || localStorage.getItem('nexus_token');
-    const resSol = await fetch('/api/solicitacoes', { headers: { 'Authorization': `Bearer ${token}` } });
+    const token =
+      localStorage.getItem('token') || localStorage.getItem('access_token') || localStorage.getItem('nexus_token');
+    const resSol = await fetch('/api/solicitacoes', { headers: { Authorization: `Bearer ${token}` } });
     if (resSol.ok) {
       const solicitacoes = await resSol.json();
-      const pendentesSol = Array.isArray(solicitacoes) 
-        ? solicitacoes.filter(s => (s.status || '').toLowerCase() === 'pendente') 
+      const pendentesSol = Array.isArray(solicitacoes)
+        ? solicitacoes.filter((s) => (s.status || '').toLowerCase() === 'pendente')
         : [];
       qtdSolicitacoes = pendentesSol.length;
 
@@ -770,62 +822,75 @@ async function renderizarTabelaAprovacoes(pendentes) {
   if (!tbody) return;
 
   if (qtdAprovacoes === 0) {
-    tbody.innerHTML = `
-      <tr>
-        <td colspan="6" class="py-12 text-center text-slate-400 font-medium text-xs">
-          Nenhum produto pendente de aprovação no momento.
-        </td>
-      </tr>
-    `;
+    const trVazio = criarElementoProd('tr');
+    const tdVazio = criarElementoProd(
+      'td',
+      'py-12 text-center text-slate-400 font-medium text-xs',
+      'Nenhum produto pendente de aprovação no momento.'
+    );
+    tdVazio.colSpan = 6;
+    trVazio.appendChild(tdVazio);
+    tbody.replaceChildren(trVazio);
     atualizarEstadoSelecaoAprovacoes();
     return;
   }
 
-  tbody.innerHTML = pendentes
-    .map((p) => {
-      const precoVenda = Number(p.preco_venda ?? p.preco ?? 0).toLocaleString('pt-BR', {
-        style: 'currency',
-        currency: 'BRL'
-      });
-      const estoque = Number(p.estoque ?? p.quantidade ?? 0);
-      const dataSubmissao = p.created_at ? new Date(p.created_at).toLocaleDateString('pt-BR') : 'Data N/A';
+  const frag = document.createDocumentFragment();
 
-      return `
-      <tr class="hover:bg-slate-50/80 dark:hover:bg-[#15241F]/60 transition-colors">
-        <td class="py-3.5 px-6">
-          <label class="flex items-center space-x-3 cursor-pointer">
-            <input type="checkbox" value="${p.id}" onchange="atualizarEstadoSelecaoAprovacoes()" class="check-item-aprovacao w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-[#0F392B] focus:ring-emerald-500 cursor-pointer accent-[#0F392B] dark:accent-emerald-500 shrink-0">
-            <div>
-              <p class="font-bold text-slate-800 dark:text-slate-200 text-xs">${p.nome || 'Sem nome'}</p>
-              <p class="text-[10px] text-slate-400 font-medium">${p.sku || 'N/A'}</p>
-            </div>
-          </label>
-        </td>
-        <td class="py-3.5 px-4 text-xs font-medium text-slate-600 dark:text-slate-300">
-          ${p.categoria || 'Geral'}
-        </td>
-        <td class="py-3.5 px-4 text-xs font-semibold text-slate-800 dark:text-slate-200">
-          ${estoque} un.
-        </td>
-        <td class="py-3.5 px-4 text-xs font-bold text-slate-800 dark:text-slate-100">
-          ${precoVenda}
-        </td>
-        <td class="py-3.5 px-4 text-xs text-slate-500 dark:text-slate-400">
-          ${dataSubmissao}
-        </td>
-        <td class="py-3.5 px-6 text-right space-x-2 whitespace-nowrap">
-          <button type="button" onclick="moderarProduto('${p.id}', 'aprovado')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-xs transition-colors shadow-xs cursor-pointer">
-            <i class="fa-solid fa-check mr-1"></i> Aprovar
-          </button>
-          <button type="button" onclick="moderarProduto('${p.id}', 'rejeitado')" class="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded-xl text-xs transition-colors shadow-xs cursor-pointer">
-            <i class="fa-solid fa-xmark mr-1"></i> Rejeitar
-          </button>
-        </td>
-      </tr>
-    `;
-    })
-    .join('');
+  pendentes.forEach((p) => {
+    const precoVenda = Number(p.preco_venda ?? p.preco ?? 0).toLocaleString('pt-BR', {
+      style: 'currency',
+      currency: 'BRL'
+    });
+    const estoque = Number(p.estoque ?? p.quantidade ?? 0);
+    const dataSubmissao = p.created_at ? new Date(p.created_at).toLocaleDateString('pt-BR') : 'Data N/A';
 
+    const tr = criarElementoProd('tr', 'hover:bg-slate-50/80 dark:hover:bg-[#15241F]/60 transition-colors');
+
+    const tdProd = criarElementoProd('td', 'py-3.5 px-6');
+    const labelProd = criarElementoProd('label', 'flex items-center space-x-3 cursor-pointer');
+    const cbItem = document.createElement('input');
+    cbItem.type = 'checkbox';
+    cbItem.value = String(p.id);
+    cbItem.className =
+      'check-item-aprovacao w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-[#0F392B] focus:ring-emerald-500 cursor-pointer accent-[#0F392B] dark:accent-emerald-500 shrink-0';
+    cbItem.addEventListener('change', atualizarEstadoSelecaoAprovacoes);
+
+    const infoProd = criarElementoProd('div');
+    const pNome = criarElementoProd('p', 'font-bold text-slate-800 dark:text-slate-200 text-xs', p.nome || 'Sem nome');
+    const pSku = criarElementoProd('p', 'text-[10px] text-slate-400 font-medium', p.sku || 'N/A');
+    infoProd.append(pNome, pSku);
+    labelProd.append(cbItem, infoProd);
+    tdProd.appendChild(labelProd);
+
+    const tdCat = criarElementoProd('td', 'py-3.5 px-4 text-xs font-medium text-slate-600 dark:text-slate-300', p.categoria || 'Geral');
+    const tdEst = criarElementoProd('td', 'py-3.5 px-4 text-xs font-semibold text-slate-800 dark:text-slate-200', `${estoque} un.`);
+    const tdPreco = criarElementoProd('td', 'py-3.5 px-4 text-xs font-bold text-slate-800 dark:text-slate-100', precoVenda);
+    const tdData = criarElementoProd('td', 'py-3.5 px-4 text-xs text-slate-500 dark:text-slate-400', dataSubmissao);
+
+    const tdAcoes = criarElementoProd('td', 'py-3.5 px-6 text-right space-x-2 whitespace-nowrap');
+    const btnAprovar = criarElementoProd(
+      'button',
+      'px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-xs transition-colors shadow-xs cursor-pointer'
+    );
+    btnAprovar.type = 'button';
+    btnAprovar.append(criarElementoProd('i', 'fa-solid fa-check mr-1'), document.createTextNode('Aprovar'));
+    btnAprovar.addEventListener('click', () => moderarProduto(p.id, 'aprovado'));
+
+    const btnRejeitar = criarElementoProd(
+      'button',
+      'px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded-xl text-xs transition-colors shadow-xs cursor-pointer'
+    );
+    btnRejeitar.type = 'button';
+    btnRejeitar.append(criarElementoProd('i', 'fa-solid fa-xmark mr-1'), document.createTextNode('Rejeitar'));
+    btnRejeitar.addEventListener('click', () => moderarProduto(p.id, 'rejeitado'));
+
+    tdAcoes.append(btnAprovar, btnRejeitar);
+    tr.append(tdProd, tdCat, tdEst, tdPreco, tdData, tdAcoes);
+    frag.appendChild(tr);
+  });
+
+  tbody.replaceChildren(frag);
   atualizarEstadoSelecaoAprovacoes();
 }
 
@@ -839,7 +904,7 @@ async function moderarProduto(id, novoStatus) {
 
   const mensagem = `Deseja realmente ${acaoTexto} este produto?`;
   const tipoModal = isAprovacao ? 'sucesso' : 'perigo';
-  
+
   let confirmado = false;
   if (typeof window.mostrarConfirmacaoCustomizada === 'function') {
     confirmado = await window.mostrarConfirmacaoCustomizada(mensagem, tipoModal);
@@ -944,547 +1009,235 @@ async function executarModeracao(id, novoStatus) {
       await carregarProdutosPendentes();
     } else {
       const data = await res.json();
-      mostrarNotificacaoToast(data.error || 'Erro ao processar moderação.', 'erro');
+      mostrarNotificacaoToast(data.error || 'Erro ao moderar o produto.', 'erro');
     }
   } catch (err) {
-    mostrarNotificacaoToast('Erro de comunicação com o servidor.', 'erro');
+    mostrarNotificacaoToast('Ocorreu um erro de comunicação com o servidor.', 'erro');
   }
 }
 
-function mostrarNotificacaoToast(mensagem, tipo = 'sucesso') {
-  let container = document.getElementById('toastContainerNtf');
-  if (!container) {
-    container = document.createElement('div');
-    container.id = 'toastContainerNtf';
-    container.className = 'fixed bottom-5 right-5 z-50 flex flex-col space-y-2';
-    document.body.appendChild(container);
-  }
-
-  const toast = document.createElement('div');
-  const corBg = tipo === 'sucesso' ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white';
-
-  toast.className = `px-4 py-3 rounded-2xl shadow-xl text-xs font-semibold flex items-center space-x-2 transition-all transform translate-y-2 opacity-0 ${corBg}`;
-  toast.innerHTML = `
-    <i class="fa-solid ${tipo === 'sucesso' ? 'fa-circle-check' : 'fa-circle-exclamation'} text-sm"></i>
-    <span>${mensagem}</span>
-  `;
-
-  container.appendChild(toast);
-
-  setTimeout(() => {
-    toast.classList.remove('translate-y-2', 'opacity-0');
-  }, 10);
-
-  setTimeout(() => {
-    toast.classList.add('translate-y-2', 'opacity-0');
-    setTimeout(() => toast.remove(), 300);
-  }, 3500);
-}
-
-function atualizarContadoresFiltro() {
-  const elTodos = document.getElementById('countFiltroTodos');
-  const elNormal = document.getElementById('countFiltroNormal');
-  const elBaixo = document.getElementById('countFiltroBaixo');
-  const dotNotificacao = document.getElementById('dotNotificacao');
-
-  const total = produtosCache.length;
-  let qtdNormal = 0;
-  let qtdBaixo = 0;
-
-  produtosCache.forEach((p) => {
-    const estoque = Number(p.estoque ?? p.quantidade ?? 0);
-    const min = Number(p.quantidade_minima ?? 12);
-    if (estoque <= min) {
-      qtdBaixo++;
-    } else {
-      qtdNormal++;
-    }
-  });
-
-  if (elTodos) elTodos.textContent = `(${total})`;
-  if (elNormal) elNormal.textContent = `(${qtdNormal})`;
-  if (elBaixo) elBaixo.textContent = `(${qtdBaixo})`;
-
-  if (dotNotificacao) {
-    dotNotificacao.classList.toggle('hidden', qtdBaixo === 0);
-  }
-}
-
-function renderizarTabela(produtos) {
+// Renderização segura da tabela de catálogo por DOM (sem innerHTML)
+function renderizarTabela(lista) {
   const tbody = document.getElementById('tabelaProdutosBody');
-  const badgeTotal = document.getElementById('totalItensBadge');
-
-  if (badgeTotal) {
-    badgeTotal.textContent = `${produtosCache.length} ${produtosCache.length === 1 ? 'item cadastrado' : 'itens cadastrados'}`;
-  }
-
   if (!tbody) return;
 
-  if (produtos.length === 0) {
-    tbody.innerHTML = `
-      <tr>
-        <td colspan="7" class="py-12 text-center text-slate-400 font-medium text-xs">
-          Nenhum produto encontrado para os filtros selecionados.
-        </td>
-      </tr>
-    `;
+  if (!lista || lista.length === 0) {
+    const tr = criarElementoProd('tr');
+    const td = criarElementoProd(
+      'td',
+      'py-12 text-center text-slate-400 font-medium text-xs',
+      'Nenhum produto encontrado.'
+    );
+    td.colSpan = 8;
+    tr.appendChild(td);
+    tbody.replaceChildren(tr);
     return;
   }
 
-  tbody.innerHTML = produtos
-    .map((p, index) => {
-      const precoVenda = Number(p.preco_venda ?? p.preco ?? 0);
-      const precoCusto = Number(p.preco_custo ?? 0);
-      const estoque = Number(p.estoque ?? p.quantidade ?? 0);
-      const estoqueMin = Number(p.quantidade_minima ?? 12);
-      const fornecedor = (p.fornecedor || '').trim();
+  const frag = document.createDocumentFragment();
 
-      const precoVendaFormatado = precoVenda.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-      const precoCustoFormatado =
-        precoCusto > 0
-          ? precoCusto.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
-          : '<span class="text-slate-400 dark:text-slate-500 font-normal">Não informado</span>';
-
-      const { temMargem, lucroBruto, margemPercentual } = calcularDadosMargem(precoCusto, precoVenda);
-      let badgeMargemHTML = `<span class="text-[10px] text-slate-400 dark:text-slate-500 block mt-0.5">Sem custo base</span>`;
-
-      if (temMargem) {
-        const lucroFormatado = lucroBruto.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-        const corMargem =
-          margemPercentual >= 20
-            ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200/60 dark:border-emerald-800/50'
-            : margemPercentual > 0
-              ? 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/60 border-amber-200/60 dark:border-amber-800/50'
-              : 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60 border-rose-200/60 dark:border-rose-800/50';
-
-        const sinal = margemPercentual > 0 ? '+' : '';
-        badgeMargemHTML = `
-        <div class="flex items-center space-x-1.5 mt-1" title="Lucro bruto por unidade: ${lucroFormatado}">
-          <span class="inline-flex items-center px-1.5 py-0.5 text-[10px] font-bold rounded-md border ${corMargem}">
-            ${sinal}${margemPercentual.toFixed(1)}%
-          </span>
-          <span class="text-[10px] text-slate-400 dark:text-slate-500 font-medium">(${lucroFormatado})</span>
-        </div>
-      `;
-      }
-
-      const words = (p.nome || 'Produto').trim().split(' ').filter(Boolean);
-      const initials =
-        words.length > 1
-          ? (words[0][0] + words[words.length - 1][0]).toUpperCase()
-          : words[0].substring(0, 2).toUpperCase();
-      const colorClass = avatarBgColors[index % avatarBgColors.length];
-
-      let statusBadge = `
-      <span class="inline-flex items-center space-x-1.5 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 rounded-full border border-emerald-200/50 dark:border-emerald-800/50">
-        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-        <span>Estoque normal</span>
-      </span>
-    `;
-
-      if (estoque === 0) {
-        statusBadge = `
-        <span class="inline-flex items-center space-x-1.5 px-2.5 py-1 text-[11px] font-semibold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 rounded-full border border-rose-200/60 dark:border-rose-800/50">
-          <span class="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse"></span>
-          <span>Esgotado</span>
-        </span>
-      `;
-      } else if (estoque <= estoqueMin) {
-        statusBadge = `
-        <span class="inline-flex items-center space-x-1.5 px-2.5 py-1 text-[11px] font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 rounded-full border border-amber-200/60 dark:border-amber-800/50">
-          <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
-          <span>Estoque baixo</span>
-        </span>
-      `;
-      }
-
-      if (p.ativo === false) {
-        statusBadge = `
-        <span class="inline-flex items-center space-x-1.5 px-2.5 py-1 text-[11px] font-semibold text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-[#1A2D27] rounded-full border border-slate-200 dark:border-[#243831]">
-          <span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
-          <span>Inativo</span>
-        </span>
-      `;
-      }
-
-      const corTextoEstoque =
-        estoque <= estoqueMin
-          ? 'text-amber-600 dark:text-amber-400 font-bold'
-          : 'text-slate-800 dark:text-slate-200 font-semibold';
-
-      const infoFornecedorHTML = fornecedor
-        ? `<p class="text-[10px] text-slate-400 dark:text-slate-500 font-normal mt-0.5 flex items-center space-x-1">
-             <i class="fa-solid fa-truck-field text-[9px]"></i>
-             <span class="truncate max-w-[140px]" title="${fornecedor}">${fornecedor}</span>
-           </p>`
-        : '';
-
-      return `
-      <tr class="hover:bg-slate-50/80 dark:hover:bg-[#15241F]/60 transition-colors">
-        <td class="py-3.5 px-6">
-          <div class="flex items-center space-x-3">
-            <div class="w-9 h-9 rounded-xl ${colorClass} flex items-center justify-center font-bold text-xs shrink-0">
-              ${initials}
-            </div>
-            <div>
-              <p class="font-bold text-slate-800 dark:text-slate-200 text-xs">${p.nome}</p>
-              <p class="text-[10px] text-slate-400 font-medium">${p.sku || 'N/A'}</p>
-            </div>
-          </div>
-        </td>
-
-        <td class="py-3.5 px-4">
-          <p class="text-xs font-medium text-slate-600 dark:text-slate-300">${p.categoria || 'Geral'}</p>
-          ${infoFornecedorHTML}
-        </td>
-
-        <td class="py-3.5 px-4">
-          <p class="text-xs ${corTextoEstoque}">${estoque} un.</p>
-          <p class="text-[10px] text-slate-400 dark:text-slate-500 font-medium mt-0.5">Mín: ${estoqueMin} un.</p>
-        </td>
-
-        <td class="py-3.5 px-4 text-xs font-medium text-slate-600 dark:text-slate-300">
-          ${precoCustoFormatado}
-        </td>
-
-        <td class="py-3.5 px-4">
-          <p class="text-xs font-bold text-slate-800 dark:text-slate-100">${precoVendaFormatado}</p>
-          ${badgeMargemHTML}
-        </td>
-
-        <td class="py-3.5 px-4">
-          ${statusBadge}
-        </td>
-
-        <td class="py-3.5 px-6 text-right space-x-1 whitespace-nowrap">
-          <button type="button" onclick="editarProduto('${p.id}')" class="p-1.5 text-slate-400 hover:text-emerald-600 rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors cursor-pointer" title="Editar Produto">
-            <i class="fa-solid fa-pen-to-square text-xs"></i>
-          </button>
-          
-          <button type="button" onclick="alternarStatusProduto('${p.id}', ${p.ativo === false})" class="p-1.5 text-slate-400 hover:text-amber-600 rounded-lg hover:bg-amber-50 dark:hover:bg-amber-950/40 transition-colors cursor-pointer" title="${p.ativo !== false ? 'Desativar' : 'Ativar'}">
-            <i class="fa-solid ${p.ativo !== false ? 'fa-toggle-on text-emerald-600 dark:text-emerald-400' : 'fa-toggle-off text-slate-400'} text-sm"></i>
-          </button>
-          
-          <button type="button" onclick="confirmarExclusaoProduto('${p.id}', '${p.nome.replace(/'/g, "\\'")}')" class="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer" title="Excluir Produto">
-            <i class="fa-solid fa-trash-can text-xs"></i>
-          </button>
-        </td>
-      </tr>
-    `;
-    })
-    .join('');
-}
-
-function aplicarFiltros() {
-  const search = (document.getElementById('inputSearchProdutos')?.value || '').toLowerCase().trim();
-
-  const filtrados = produtosCache.filter((p) => {
-    const matchSearch =
-      p.nome.toLowerCase().includes(search) ||
-      (p.sku && p.sku.toLowerCase().includes(search)) ||
-      (p.categoria && p.categoria.toLowerCase().includes(search)) ||
-      (p.fornecedor && p.fornecedor.toLowerCase().includes(search));
+  lista.forEach((p, idx) => {
+    const nomeLiteral = String(p.nome ?? '');
+    const skuLiteral = String(p.sku ?? 'N/A');
+    const categoriaLiteral = String(p.categoria ?? 'Geral');
+    const fornecedorLiteral = String(p.fornecedor ?? 'Não informado');
 
     const estoque = Number(p.estoque ?? p.quantidade ?? 0);
     const min = Number(p.quantidade_minima ?? 12);
+    const custo = Number(p.preco_custo ?? 0);
+    const venda = Number(p.preco_venda ?? p.preco ?? 0);
+    const { temMargem, margemPercentual } = calcularDadosMargem(custo, venda);
+    const ativo = p.ativo !== false;
 
-    let matchStatus = true;
-    if (statusFiltroAtivo === 'normal') {
-      matchStatus = estoque > min;
-    } else if (statusFiltroAtivo === 'baixo') {
-      matchStatus = estoque <= min;
+    const tr = criarElementoProd('tr', 'hover:bg-slate-50/80 dark:hover:bg-[#15241F]/60 transition-colors');
+
+    // Coluna Produto
+    const tdProd = criarElementoProd('td', 'py-3.5 px-6');
+    const flexProd = criarElementoProd('div', 'flex items-center space-x-3');
+    const iniciais = nomeLiteral
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((parte) => parte[0])
+      .join('')
+      .toUpperCase() || 'PR';
+    const avatar = criarElementoProd(
+      'div',
+      `w-9 h-9 rounded-xl font-bold text-xs flex items-center justify-center shrink-0 ${avatarBgColors[idx % avatarBgColors.length]}`,
+      iniciais
+    );
+    const infoProd = criarElementoProd('div');
+    const pNome = criarElementoProd('p', 'font-bold text-slate-800 dark:text-slate-200 text-xs', nomeLiteral);
+    const pSku = criarElementoProd('p', 'text-[10px] text-slate-400 font-medium', skuLiteral);
+    infoProd.append(pNome, pSku);
+    flexProd.append(avatar, infoProd);
+    tdProd.appendChild(flexProd);
+
+    // Coluna Categoria
+    const tdCat = criarElementoProd('td', 'py-3.5 px-4 text-xs font-medium text-slate-600 dark:text-slate-300', categoriaLiteral);
+
+    // Coluna Fornecedor
+    const tdForn = criarElementoProd('td', 'py-3.5 px-4 text-xs text-slate-600 dark:text-slate-300', fornecedorLiteral);
+
+    // Coluna Estoque
+    const tdEst = criarElementoProd('td', 'py-3.5 px-4 text-xs');
+    const pEst = criarElementoProd('p', 'font-semibold text-slate-800 dark:text-slate-200', `${estoque} un.`);
+    const pMin = criarElementoProd('p', 'text-[10px] text-slate-400', `Mín: ${min}`);
+    tdEst.append(pEst, pMin);
+
+    // Coluna Preço / Margem
+    const tdPreco = criarElementoProd('td', 'py-3.5 px-4 text-xs');
+    const pVenda = criarElementoProd(
+      'p',
+      'font-bold text-slate-800 dark:text-slate-100',
+      venda.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+    );
+    const pMargem = criarElementoProd(
+      'p',
+      'text-[10px] text-slate-400',
+      temMargem ? `Margem: ${margemPercentual.toFixed(1)}%` : 'Margem: N/A'
+    );
+    tdPreco.append(pVenda, pMargem);
+
+    // Coluna Status
+    const tdStatus = criarElementoProd('td', 'py-3.5 px-4 text-xs');
+    const statusLabel = !ativo ? 'Inativo' : estoque <= min ? 'Estoque Baixo' : 'Estoque Normal';
+    const statusClass = !ativo
+      ? 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+      : estoque <= min
+        ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300'
+        : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300';
+    tdStatus.appendChild(criarElementoProd('span', `px-2.5 py-1 rounded-full text-[11px] font-semibold ${statusClass}`, statusLabel));
+
+    // Coluna Ações
+    const tdAcoes = criarElementoProd('td', 'py-3.5 px-6 text-right space-x-1.5 whitespace-nowrap');
+    if (typeof window.editarProduto === 'function') {
+      const btnEditar = criarElementoProd(
+        'button',
+        'px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A2D26] cursor-pointer',
+        'Editar'
+      );
+      btnEditar.type = 'button';
+      btnEditar.addEventListener('click', () => window.editarProduto(p.id));
+      tdAcoes.appendChild(btnEditar);
     }
 
-    return matchSearch && matchStatus;
+    const btnExcluir = criarElementoProd(
+      'button',
+      'px-2.5 py-1.5 rounded-lg text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer',
+      'Excluir'
+    );
+    btnExcluir.type = 'button';
+    btnExcluir.dataset.produtoId = String(p.id);
+    btnExcluir.addEventListener('click', () => confirmarExclusaoProduto(p.id, nomeLiteral));
+    tdAcoes.appendChild(btnExcluir);
+
+    tr.append(tdProd, tdCat, tdForn, tdEst, tdPreco, tdStatus, tdAcoes);
+    frag.appendChild(tr);
   });
 
-  renderizarTabela(filtrados);
+  tbody.replaceChildren(frag);
 }
 
-function atualizarPreviewMargemModal() {
-  const inputCusto = document.getElementById('prodPrecoCusto');
-  const inputVenda = document.getElementById('prodPrecoVenda');
-  const previewEl = document.getElementById('previewMargemModal');
+// Confirmação de exclusão segura por DOM (sem innerHTML nem criação de <strong> a partir do nome)
+function confirmarExclusaoProduto(id, nomeProdutoExplicitado = null) {
+  const produtoEncontrado = produtosCache.find((item) => String(item.id) === String(id));
+  const nomeLiteral = String(nomeProdutoExplicitado ?? produtoEncontrado?.nome ?? 'este produto');
 
-  if (!previewEl) return;
-
-  const custo = tratarPrecoInput(inputCusto?.value);
-  const venda = tratarPrecoInput(inputVenda?.value);
-
-  const { temMargem, margemPercentual } = calcularDadosMargem(custo, venda);
-
-  if (!temMargem) {
-    previewEl.textContent = '';
-    return;
-  }
-
-  const sinal = margemPercentual > 0 ? '+' : '';
-  previewEl.textContent = `Margem: ${sinal}${margemPercentual.toFixed(1)}%`;
-  previewEl.className =
-    margemPercentual > 0
-      ? 'text-[10px] font-bold text-emerald-600 dark:text-emerald-400'
-      : 'text-[10px] font-bold text-rose-600 dark:text-rose-400';
-}
-
-let isSubmittingProduto = false;
-
-function setupModalEvents() {
-  const modal = document.getElementById('modalProduto');
-  const btnNovo = document.getElementById('btnNovoProduto');
-  const btnFechar = document.getElementById('btnFecharModal');
-  const btnCancelar = document.getElementById('btnCancelarModal');
-  const form = document.getElementById('formProduto');
-  const inputCusto = document.getElementById('prodPrecoCusto');
-  const inputVenda = document.getElementById('prodPrecoVenda');
-
-  inputCusto?.addEventListener('input', atualizarPreviewMargemModal);
-  inputVenda?.addEventListener('input', atualizarPreviewMargemModal);
-
-  const abrirModal = () => {
-    form.reset();
-    document.getElementById('prodId').value = '';
-    document.getElementById('prodEstoqueMinimo').value = '';
-    const inputForn = document.getElementById('prodFornecedor');
-    if (inputForn) inputForn.value = '';
-    const previewEl = document.getElementById('previewMargemModal');
-    if (previewEl) previewEl.textContent = '';
-    document.getElementById('modalTitulo').textContent = 'Novo Produto';
-    atualizarDatalistsModal();
-    modal.classList.remove('hidden');
-  };
-
-  const fecharModal = () => modal.classList.add('hidden');
-
-  btnNovo?.addEventListener('click', abrirModal);
-  btnFechar?.addEventListener('click', fecharModal);
-  btnCancelar?.addEventListener('click', fecharModal);
-
-  form?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-
-    if (isSubmittingProduto) return;
-    isSubmittingProduto = true;
-
-    const btnSubmitModal = form.querySelector('button[type="submit"]');
-    const textoOriginalBotao = btnSubmitModal ? btnSubmitModal.innerHTML : 'Salvar Produto';
-
-    if (btnSubmitModal) {
-      btnSubmitModal.disabled = true;
-      btnSubmitModal.classList.add('opacity-75', 'cursor-not-allowed', 'pointer-events-none');
-      btnSubmitModal.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1.5"></i> Salvando...`;
-    }
-
-    const id = document.getElementById('prodId').value;
-    const nomeProduto = document.getElementById('prodNome').value.trim();
-    const categoria = document.getElementById('prodCategoria').value.trim();
-    const fornecedor = (document.getElementById('prodFornecedor')?.value || '').trim();
-    let sku = document.getElementById('prodSku').value;
-
-    if (!sku) {
-      sku = gerarSKU(categoria);
-      document.getElementById('prodSku').value = sku;
-    }
-
-    const precoCustoVal = tratarPrecoInput(document.getElementById('prodPrecoCusto')?.value);
-    const precoVendaVal = tratarPrecoInput(document.getElementById('prodPrecoVenda')?.value);
-    const estoqueVal = parseInt(document.getElementById('prodEstoque')?.value) || 0;
-
-    const inputMinTexto = (document.getElementById('prodEstoqueMinimo')?.value || '').trim();
-    const estoqueMinVal = inputMinTexto !== '' ? Math.max(1, parseInt(inputMinTexto) || 12) : 12;
-
-    let userObj = {};
-    try {
-      userObj = JSON.parse(localStorage.getItem('nexus_user') || '{}');
-    } catch (e) {}
-
-    const rawRole = localStorage.getItem('nexus_user_role') || userObj.role || userObj.cargo || 'Administrador';
-    const isOperador = String(rawRole).toLowerCase().trim() === 'operador';
-
-    const bodyData = {
-      nome: nomeProduto,
-      sku: sku,
-      categoria: categoria,
-      fornecedor: fornecedor,
-      preco_custo: precoCustoVal,
-      custo: precoCustoVal,
-      preco_venda: precoVendaVal,
-      estoque: estoqueVal,
-      quantidade_minima: estoqueMinVal,
-      status: isOperador ? 'pendente' : 'aprovado'
-    };
-
-    try {
-      const method = id ? 'PUT' : 'POST';
-      const url = id ? `/api/produtos/${id}` : '/api/produtos';
-
-      const res = await fetchSeguraProdutos(url, {
-        method,
-        body: JSON.stringify(bodyData)
-      });
-
-      if (!res) {
-        return;
-      }
-
-      const responseData = await res.json().catch(() => ({}));
-
-      if (!res.ok) {
-        throw new Error(responseData.error || responseData.message || 'Falha ao salvar produto no servidor.');
-      }
-
-      const metaObj = {
-        preco_custo: precoCustoVal,
-        quantidade_minima: estoqueMinVal,
-        fornecedor: fornecedor
-      };
-
-      const chaveId =
-        id ||
-        responseData.id ||
-        responseData.produto?.id ||
-        responseData.data?.id ||
-        (Array.isArray(responseData) ? responseData[0]?.id : null) ||
-        (Array.isArray(responseData.data) ? responseData.data[0]?.id : null);
-
-      if (chaveId) salvarMetaLocalProduto(chaveId, metaObj);
-      if (sku) salvarMetaLocalProduto(sku, metaObj);
-      if (nomeProduto) salvarMetaLocalProduto(`nome:${nomeProduto.toLowerCase()}`, metaObj);
-
-      fecharModal();
-      await carregarProdutos();
-      if (!isOperador) {
-        await carregarProdutosPendentes();
-      }
-      
-      if (isOperador) {
-        mostrarNotificacaoToast('Produto cadastrado e enviado para aprovação do administrador!', 'sucesso');
-      }
-    } catch (err) {
-      alert(`Erro: ${err.message}`);
-    } finally {
-      isSubmittingProduto = false;
-      if (btnSubmitModal) {
-        btnSubmitModal.disabled = false;
-        btnSubmitModal.classList.remove('opacity-75', 'cursor-not-allowed', 'pointer-events-none');
-        btnSubmitModal.innerHTML = textoOriginalBotao;
-      }
-    }
-  });
-}
-
-function editarProduto(id) {
-  const prod = produtosCache.find((p) => String(p.id) === String(id));
-  if (!prod) return;
-
-  atualizarDatalistsModal();
-
-  document.getElementById('prodId').value = prod.id;
-  document.getElementById('prodNome').value = prod.nome;
-  document.getElementById('prodSku').value = prod.sku || '';
-  document.getElementById('prodCategoria').value = prod.categoria || '';
-
-  const campoFornecedor = document.getElementById('prodFornecedor');
-  if (campoFornecedor) campoFornecedor.value = prod.fornecedor || '';
-
-  const campoCusto = document.getElementById('prodPrecoCusto');
-  if (campoCusto) campoCusto.value = prod.preco_custo || '';
-
-  document.getElementById('prodPrecoVenda').value = prod.preco_venda || prod.preco || '';
-  document.getElementById('prodEstoque').value = prod.estoque ?? prod.quantidade ?? 0;
-
-  const campoMinimo = document.getElementById('prodEstoqueMinimo');
-  if (campoMinimo) {
-    campoMinimo.value = prod.quantidade_minima && prod.quantidade_minima !== 12 ? prod.quantidade_minima : '';
-  }
-
-  atualizarPreviewMargemModal();
-
-  document.getElementById('modalTitulo').textContent = 'Editar Produto';
-  document.getElementById('modalProduto').classList.remove('hidden');
-}
-
-async function alternarStatusProduto(id, novoStatus) {
-  try {
-    const res = await fetchSeguraProdutos(`/api/produtos/${id}/ativo`, {
-      method: 'PATCH',
-      body: JSON.stringify({ ativo: novoStatus })
-    });
-
-    if (!res) return;
-
-    if (res.ok) {
-      await carregarProdutos();
-    } else {
-      const data = await res.json();
-      alert(data.error || 'Erro ao alterar status do produto.');
-    }
-  } catch (err) {}
-}
-
-function confirmarExclusaoProduto(id, nome) {
   produtoParaExcluirId = id;
 
-  const msgElem = document.getElementById('mensagemConfirmacao');
-  if (msgElem) {
-    msgElem.innerHTML = `Tem certeza que deseja excluir o produto <strong class="text-slate-700 dark:text-slate-200">"${nome}"</strong>? Esta ação não pode ser desfeita.`;
+  const modal = document.getElementById('modalConfirmarExclusao') || document.getElementById('modal-confirmar-exclusao');
+  const containerMensagem =
+    document.getElementById('mensagemConfirmacaoExclusao') ||
+    document.getElementById('nomeProdutoExclusao') ||
+    document.getElementById('mensagem-confirmacao-exclusao');
+
+  if (containerMensagem) {
+    containerMensagem.textContent = nomeLiteral;
   }
 
-  const modal = document.getElementById('modalConfirmacao');
-  if (modal) modal.classList.remove('hidden');
+  if (modal) {
+    modal.classList.remove('hidden');
+  }
 }
 
 function fecharModalConfirmacao() {
   produtoParaExcluirId = null;
-  const modal = document.getElementById('modalConfirmacao');
-  if (modal) modal.classList.add('hidden');
+  const modal = document.getElementById('modalConfirmarExclusao') || document.getElementById('modal-confirmar-exclusao');
+  if (modal) {
+    modal.classList.add('hidden');
+  }
 }
 
 let isExcluindoProduto = false;
 
 function setupConfirmacaoExclusao() {
-  const btnConfirmar = document.getElementById('btnConfirmarExclusaoAcao');
+  const btnConfirmar =
+    document.getElementById('btnConfirmarExclusao') || document.getElementById('btn-confirmar-exclusao');
+  const btnCancelar =
+    document.getElementById('btnCancelarExclusao') || document.getElementById('btn-cancelar-exclusao');
+
+  btnCancelar?.addEventListener('click', fecharModalConfirmacao);
+
   if (!btnConfirmar) return;
 
   btnConfirmar.addEventListener('click', async () => {
     if (!produtoParaExcluirId || isExcluindoProduto) return;
-    isExcluindoProduto = true;
 
-    const textoOriginal = btnConfirmar.innerHTML;
+    isExcluindoProduto = true;
+    const idAlvo = produtoParaExcluirId;
+    const textoOriginal = btnConfirmar.textContent;
     btnConfirmar.disabled = true;
     btnConfirmar.classList.add('opacity-75', 'cursor-not-allowed', 'pointer-events-none');
-    btnConfirmar.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1.5"></i> Excluindo...`;
+    btnConfirmar.textContent = 'Excluindo...';
 
     try {
-      const res = await fetchSeguraProdutos(`/api/produtos/${produtoParaExcluirId}`, {
+      const res = await fetchSeguraProdutos(`/api/produtos/${encodeURIComponent(idAlvo)}`, {
         method: 'DELETE'
       });
-
       if (!res) return;
 
       if (res.ok) {
         fecharModalConfirmacao();
+        mostrarNotificacaoToast('Produto excluído com sucesso!', 'sucesso');
         await carregarProdutos();
         await carregarProdutosPendentes();
       } else {
-        const data = await res.json();
-        alert(data.error || 'Erro ao excluir o produto.');
+        const data = await res.json().catch(() => ({}));
+        mostrarNotificacaoToast(data.error || 'Erro ao excluir o produto.', 'erro');
         fecharModalConfirmacao();
       }
     } catch (err) {
-      alert('Ocorreu um erro de comunicação com o servidor.');
+      mostrarNotificacaoToast('Ocorreu um erro de comunicação com o servidor.', 'erro');
       fecharModalConfirmacao();
     } finally {
       isExcluindoProduto = false;
       btnConfirmar.disabled = false;
       btnConfirmar.classList.remove('opacity-75', 'cursor-not-allowed', 'pointer-events-none');
-      btnConfirmar.innerHTML = textoOriginal;
+      btnConfirmar.textContent = textoOriginal;
     }
   });
 }
 
+function mostrarNotificacaoToast(mensagem, tipo = 'sucesso') {
+  const container = document.getElementById('toastContainer') || document.body;
+  const toast = criarElementoProd(
+    'div',
+    `fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg text-xs font-semibold text-white transition-opacity ${
+      tipo === 'erro' ? 'bg-rose-600' : 'bg-emerald-600'
+    }`,
+    mensagem
+  );
+  container.appendChild(toast);
+  setTimeout(() => {
+    toast.remove();
+  }, 3500);
+}
+
 function exportarProdutosCSV() {
   if (!produtosCache || produtosCache.length === 0) {
-    alert('Não há produtos para exportar.');
+    mostrarNotificacaoToast('Não há produtos para exportar.', 'erro');
     return;
   }
 
@@ -1536,7 +1289,7 @@ function exportarProdutosCSV() {
 
 window.atualizarEstadoSelecaoAprovacoes = atualizarEstadoSelecaoAprovacoes;
 window.moderarProduto = moderarProduto;
-window.editarProduto = editarProduto;
-window.alternarStatusProduto = alternarStatusProduto;
+window.editarProduto = window.editarProduto || null;
+window.alternarStatusProduto = window.alternarStatusProduto || null;
 window.confirmarExclusaoProduto = confirmarExclusaoProduto;
 window.fecharModalConfirmacao = fecharModalConfirmacao;

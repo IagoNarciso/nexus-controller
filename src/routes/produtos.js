@@ -3,30 +3,113 @@ const router = express.Router();
 const { supabase, supabaseAdmin } = require('../config/supabase');
 const authMiddleware = require('../middlewares/auth');
 
-// Usa o supabaseAdmin para evitar bloqueios de RLS nas operações do backend
 const dbClient = supabaseAdmin || supabase;
 
-// Proteger todas as rotas de produtos
 router.use(authMiddleware);
 
-// Helper para gerar SKU automático baseado na categoria
+const MATRIZ_ACOES = {
+  'produtos:ler': new Set(['administrador', 'admin', 'operador', 'operator']),
+  'produtos:criar': new Set(['administrador', 'admin', 'operador', 'operator']),
+  'produtos:editar': new Set(['administrador', 'admin', 'operador', 'operator']),
+  'produtos:aprovar': new Set(['administrador', 'admin']),
+  'produtos:ativo': new Set(['administrador', 'admin']),
+  'produtos:excluir': new Set(['administrador', 'admin']),
+};
+
+function normalizarCargo(cargoBruto) {
+  return String(cargoBruto || '').toLowerCase().trim();
+}
+
+function possuiPermissaoAcao(acao, cargoBruto) {
+  const permitidos = MATRIZ_ACOES[acao];
+  if (!permitidos) return false;
+  return permitidos.has(normalizarCargo(cargoBruto));
+}
+
+function obterEscopoEmpresaUsuario(usuario) {
+  if (!usuario) return null;
+  const empresaId = usuario.empresa_id || usuario.user_metadata?.empresa_id || null;
+  const empresaNome = usuario.empresa || usuario.user_metadata?.empresa || null;
+
+  if (!empresaId && (!empresaNome || !String(empresaNome).trim())) {
+    return null;
+  }
+
+  return {
+    id: usuario.id || usuario.sub || usuario.userId,
+    empresa_id: empresaId,
+    empresa: empresaNome ? String(empresaNome).trim() : null,
+    cnpj: usuario.cnpj || usuario.user_metadata?.cnpj || null,
+    cargo: usuario.cargo || usuario.user_metadata?.cargo || '',
+  };
+}
+
+function aplicarEscopoEmpresa(query, escopo) {
+  if (escopo.empresa_id) {
+    return query.eq('empresa_id', escopo.empresa_id);
+  }
+  return query.eq('empresa', escopo.empresa);
+}
+
+async function autorizarRequisicaoProduto(req, acao) {
+  const escopoBase = obterEscopoEmpresaUsuario(req.user);
+  if (!escopoBase || !escopoBase.id) {
+    return { erroStatus: 401, erroMsg: 'Sessão ou vínculo de empresa do utilizador não identificado.' };
+  }
+
+  const { data: usuarioDb, error } = await dbClient
+    .from('usuarios')
+    .select('id, cargo, role, empresa, empresa_id, cnpj, ativo')
+    .eq('id', escopoBase.id)
+    .maybeSingle();
+
+  if (error) {
+    return { erroStatus: 503, erroMsg: 'Falha temporária ao validar permissão do utilizador.' };
+  }
+
+  if (!usuarioDb || usuarioDb.ativo !== true) {
+    return { erroStatus: 403, erroMsg: 'Conta inativa ou sem vínculo válido.' };
+  }
+
+  const empresaId = usuarioDb.empresa_id || escopoBase.empresa_id || null;
+  const empresaNome = usuarioDb.empresa || escopoBase.empresa || null;
+  if (!empresaId && !empresaNome) {
+    return { erroStatus: 403, erroMsg: 'Utilizador sem vínculo ativo com empresa.' };
+  }
+
+  const cargoEfetivo = usuarioDb.cargo || usuarioDb.role || escopoBase.cargo;
+  if (!possuiPermissaoAcao(acao, cargoEfetivo)) {
+    return { erroStatus: 403, erroMsg: 'Acesso negado para o seu cargo nesta operação.' };
+  }
+
+  return {
+    escopo: {
+      id: usuarioDb.id,
+      empresa_id: empresaId,
+      empresa: empresaNome,
+      cnpj: usuarioDb.cnpj || escopoBase.cnpj || null,
+      cargo: cargoEfetivo,
+    },
+  };
+}
+
 function gerarSKU(categoria) {
-  const prefixo = (categoria && categoria.trim().length >= 3)
-    ? categoria.trim().substring(0, 3).toUpperCase()
-    : 'PROD';
+  const prefixo =
+    categoria && categoria.trim().length >= 3
+      ? categoria.trim().substring(0, 3).toUpperCase()
+      : 'PROD';
   const numeroAleatorio = Math.floor(10000 + Math.random() * 90000);
   return `${prefixo}-${numeroAleatorio}`;
 }
 
-// Helper para extrair o preço de custo real do produto
 function obterCustoUnitario(produto) {
   if (!produto) return 0;
   const custo = parseFloat(
     produto.preco_custo ??
-    produto.custo ??
-    produto.preco_compra ??
-    produto.valor_custo ??
-    0
+      produto.custo ??
+      produto.preco_compra ??
+      produto.valor_custo ??
+      0
   );
   if (!isNaN(custo) && custo > 0) {
     return custo;
@@ -37,16 +120,17 @@ function obterCustoUnitario(produto) {
 // 1. GET /api/produtos - Listar produtos da empresa do utilizador logado
 router.get('/', async (req, res) => {
   try {
-    const empresa = req.user?.empresa;
-    if (!empresa) {
-      return res.status(401).json({ error: 'Empresa do utilizador não identificada.' });
+    const authCheck = await autorizarRequisicaoProduto(req, 'produtos:ler');
+    if (authCheck.erroStatus) {
+      return res.status(authCheck.erroStatus).json({ error: authCheck.erroMsg });
     }
 
-    const { data, error } = await dbClient
-      .from('produtos')
-      .select('*')
-      .eq('empresa', empresa) // <-- ISOLAMENTO MULTI-EMPRESA INSTANTÂNEO
-      .order('created_at', { ascending: false });
+    const query = aplicarEscopoEmpresa(
+      dbClient.from('produtos').select('*'),
+      authCheck.escopo
+    );
+
+    const { data, error } = await query.order('created_at', { ascending: false });
 
     if (error) throw error;
 
@@ -60,17 +144,17 @@ router.get('/', async (req, res) => {
 // 1.1. GET /api/produtos/pendentes - Listar produtos que aguardam moderação
 router.get('/pendentes', async (req, res) => {
   try {
-    const empresa = req.user?.empresa;
-    if (!empresa) {
-      return res.status(401).json({ error: 'Empresa do utilizador não identificada.' });
+    const authCheck = await autorizarRequisicaoProduto(req, 'produtos:ler');
+    if (authCheck.erroStatus) {
+      return res.status(authCheck.erroStatus).json({ error: authCheck.erroMsg });
     }
 
-    const { data, error } = await dbClient
-      .from('produtos')
-      .select('*')
-      .eq('empresa', empresa)
-      .eq('status', 'pendente')
-      .order('created_at', { ascending: false });
+    const query = aplicarEscopoEmpresa(
+      dbClient.from('produtos').select('*'),
+      authCheck.escopo
+    ).eq('status', 'pendente');
+
+    const { data, error } = await query.order('created_at', { ascending: false });
 
     if (error) throw error;
 
@@ -84,17 +168,17 @@ router.get('/pendentes', async (req, res) => {
 // 1.2. GET /api/produtos/estoque-baixo - Listar produtos com estoque crítico (<= 12)
 router.get('/estoque-baixo', async (req, res) => {
   try {
-    const empresa = req.user?.empresa;
-    if (!empresa) {
-      return res.status(401).json({ error: 'Empresa do utilizador não identificada.' });
+    const authCheck = await autorizarRequisicaoProduto(req, 'produtos:ler');
+    if (authCheck.erroStatus) {
+      return res.status(authCheck.erroStatus).json({ error: authCheck.erroMsg });
     }
 
-    const { data, error } = await dbClient
-      .from('produtos')
-      .select('*')
-      .eq('empresa', empresa)
-      .lte('estoque', 12)
-      .order('estoque', { ascending: true });
+    const query = aplicarEscopoEmpresa(
+      dbClient.from('produtos').select('*'),
+      authCheck.escopo
+    ).lte('estoque', 12);
+
+    const { data, error } = await query.order('estoque', { ascending: true });
 
     if (error) throw error;
 
@@ -107,33 +191,34 @@ router.get('/estoque-baixo', async (req, res) => {
 
 // 2. POST /api/produtos - Criar novo produto vinculado à empresa
 router.post('/', async (req, res) => {
-  const { 
-    nome, 
-    sku, 
-    categoria, 
-    preco_venda, 
-    estoque, 
+  const {
+    nome,
+    sku,
+    categoria,
+    preco_venda,
+    estoque,
     preco_custo,
     custo,
-    quantidade_minima, 
-    fornecedor 
+    quantidade_minima,
+    fornecedor,
   } = req.body;
 
   if (!nome || preco_venda === undefined) {
     return res.status(400).json({ error: 'Campos obrigatórios: Nome e Preço de Venda.' });
   }
 
-  const skuFinal = (sku && sku.trim() !== '') ? sku.trim() : gerarSKU(categoria);
+  const skuFinal = sku && sku.trim() !== '' ? sku.trim() : gerarSKU(categoria);
   const precoCustoFinal = parseFloat(preco_custo ?? custo ?? 0) || 0;
   const precoVendaFinal = parseFloat(preco_venda) || 0;
   const estoqueFinal = parseInt(estoque, 10) || 0;
   const qtdMinimaFinal = parseInt(quantidade_minima, 10) || 12;
 
   try {
-    const usuario = req.user;
-    if (!usuario || !usuario.empresa) {
-      return res.status(401).json({ error: 'Empresa do utilizador não identificada.' });
+    const authCheck = await autorizarRequisicaoProduto(req, 'produtos:criar');
+    if (authCheck.erroStatus) {
+      return res.status(authCheck.erroStatus).json({ error: authCheck.erroMsg });
     }
+    const { escopo } = authCheck;
 
     const novoProdutoPayload = {
       nome: nome.trim(),
@@ -144,11 +229,12 @@ router.post('/', async (req, res) => {
       preco_custo: precoCustoFinal,
       quantidade_minima: qtdMinimaFinal,
       fornecedor: fornecedor ? fornecedor.trim() : null,
-      usuario_id: usuario.id,
-      empresa: usuario.empresa,
-      cnpj: usuario.cnpj || null,
+      usuario_id: escopo.id,
+      empresa: escopo.empresa,
+      ...(escopo.empresa_id ? { empresa_id: escopo.empresa_id } : {}),
+      cnpj: escopo.cnpj || null,
       ativo: true,
-      status: 'pendente' 
+      status: 'pendente',
     };
 
     const { data, error } = await dbClient
@@ -160,7 +246,7 @@ router.post('/', async (req, res) => {
 
     return res.status(201).json({
       ...data[0],
-      preco_custo: data[0]?.preco_custo ?? precoCustoFinal
+      preco_custo: data[0]?.preco_custo ?? precoCustoFinal,
     });
   } catch (err) {
     console.error('Erro ao criar produto:', err);
@@ -171,24 +257,25 @@ router.post('/', async (req, res) => {
 // 3. PUT /api/produtos/:id - Editar produto existente
 router.put('/:id', async (req, res) => {
   const { id } = req.params;
-  const { 
-    nome, 
-    sku, 
-    categoria, 
-    preco_venda, 
-    estoque, 
-    ativo, 
+  const {
+    nome,
+    sku,
+    categoria,
+    preco_venda,
+    estoque,
+    ativo,
     preco_custo,
     custo,
-    quantidade_minima, 
-    fornecedor 
+    quantidade_minima,
+    fornecedor,
   } = req.body;
 
   try {
-    const empresa = req.user?.empresa;
-    if (!empresa) {
-      return res.status(401).json({ error: 'Empresa do utilizador não identificada.' });
+    const authCheck = await autorizarRequisicaoProduto(req, 'produtos:editar');
+    if (authCheck.erroStatus) {
+      return res.status(authCheck.erroStatus).json({ error: authCheck.erroMsg });
     }
+    const { escopo } = authCheck;
 
     const updatePayload = {};
     if (nome !== undefined) updatePayload.nome = nome.trim();
@@ -200,17 +287,19 @@ router.put('/:id', async (req, res) => {
     if (preco_custo !== undefined || custo !== undefined) {
       updatePayload.preco_custo = parseFloat(preco_custo ?? custo) || 0;
     }
-    if (quantidade_minima !== undefined) updatePayload.quantidade_minima = parseInt(quantidade_minima, 10) || 12;
+    if (quantidade_minima !== undefined) {
+      updatePayload.quantidade_minima = parseInt(quantidade_minima, 10) || 12;
+    }
     if (fornecedor !== undefined) updatePayload.fornecedor = fornecedor ? fornecedor.trim() : null;
-    
+
     updatePayload.ultima_atualizacao = new Date().toISOString();
 
-    const { data, error } = await dbClient
-      .from('produtos')
-      .update(updatePayload)
-      .eq('id', id)
-      .eq('empresa', empresa)
-      .select();
+    const queryUpdate = aplicarEscopoEmpresa(
+      dbClient.from('produtos').update(updatePayload).eq('id', id),
+      escopo
+    );
+
+    const { data, error } = await queryUpdate.select();
 
     if (error) throw error;
 
@@ -221,12 +310,15 @@ router.put('/:id', async (req, res) => {
     const produtoEditado = data[0];
 
     if (updatePayload.preco_custo !== undefined && updatePayload.preco_custo > 0) {
-      await dbClient
-        .from('movimentacoes')
-        .update({ valor_unitario: updatePayload.preco_custo })
-        .eq('produto_id', id)
-        .eq('empresa', empresa)
-        .in('tipo', ['compra', 'entrada']);
+      const queryMov = aplicarEscopoEmpresa(
+        dbClient
+          .from('movimentacoes')
+          .update({ valor_unitario: updatePayload.preco_custo })
+          .eq('produto_id', id)
+          .in('tipo', ['compra', 'entrada']),
+        escopo
+      );
+      await queryMov;
     }
 
     return res.status(200).json(produtoEditado);
@@ -236,7 +328,7 @@ router.put('/:id', async (req, res) => {
   }
 });
 
-// 4. PATCH /api/produtos/:id/status - Aprovar ou Rejeitar produto
+// 4. PATCH /api/produtos/:id/status - Aprovar ou Rejeitar produto (apenas administrador)
 router.patch('/:id/status', async (req, res) => {
   const { id } = req.params;
   const { status } = req.body;
@@ -246,17 +338,21 @@ router.patch('/:id/status', async (req, res) => {
   }
 
   try {
-    const usuario = req.user;
-    if (!usuario || !usuario.empresa) {
-      return res.status(401).json({ error: 'Empresa do utilizador não identificada.' });
+    const authCheck = await autorizarRequisicaoProduto(req, 'produtos:aprovar');
+    if (authCheck.erroStatus) {
+      return res.status(authCheck.erroStatus).json({ error: authCheck.erroMsg });
     }
+    const { escopo } = authCheck;
 
-    const { data, error } = await dbClient
-      .from('produtos')
-      .update({ status, ultima_atualizacao: new Date().toISOString() })
-      .eq('id', id)
-      .eq('empresa', usuario.empresa)
-      .select();
+    const queryStatus = aplicarEscopoEmpresa(
+      dbClient
+        .from('produtos')
+        .update({ status, ultima_atualizacao: new Date().toISOString() })
+        .eq('id', id),
+      escopo
+    );
+
+    const { data, error } = await queryStatus.select();
 
     if (error) throw error;
 
@@ -275,15 +371,18 @@ router.patch('/:id/status', async (req, res) => {
           .from('movimentacoes')
           .insert([
             {
-              usuario_id: usuario.id,
-              empresa: usuario.empresa,
+              usuario_id: escopo.id,
+              empresa: produtoAtualizado.empresa || escopo.empresa,
+              ...(produtoAtualizado.empresa_id || escopo.empresa_id
+                ? { empresa_id: produtoAtualizado.empresa_id || escopo.empresa_id }
+                : {}),
               produto_id: produtoAtualizado.id,
               tipo: 'compra',
               quantidade: quantidadeEstoque,
               valor_unitario: custoUnitarioCompra,
               observacao: `Aprovação automática de entrada do produto: ${produtoAtualizado.nome}`,
-              lida: false
-            }
+              lida: false,
+            },
           ]);
 
         if (erroMov) {
@@ -299,23 +398,27 @@ router.patch('/:id/status', async (req, res) => {
   }
 });
 
-// 5. PATCH /api/produtos/:id/ativo - Alternar ativo/inativo
+// 5. PATCH /api/produtos/:id/ativo - Alternar ativo/inativo (apenas administrador)
 router.patch('/:id/ativo', async (req, res) => {
   const { id } = req.params;
   const { ativo } = req.body;
 
   try {
-    const empresa = req.user?.empresa;
-    if (!empresa) {
-      return res.status(401).json({ error: 'Empresa do utilizador não identificada.' });
+    const authCheck = await autorizarRequisicaoProduto(req, 'produtos:ativo');
+    if (authCheck.erroStatus) {
+      return res.status(authCheck.erroStatus).json({ error: authCheck.erroMsg });
     }
+    const { escopo } = authCheck;
 
-    const { data, error } = await dbClient
-      .from('produtos')
-      .update({ ativo, ultima_atualizacao: new Date().toISOString() })
-      .eq('id', id)
-      .eq('empresa', empresa)
-      .select();
+    const queryAtivo = aplicarEscopoEmpresa(
+      dbClient
+        .from('produtos')
+        .update({ ativo, ultima_atualizacao: new Date().toISOString() })
+        .eq('id', id),
+      escopo
+    );
+
+    const { data, error } = await queryAtivo.select();
 
     if (error) throw error;
 
@@ -330,22 +433,23 @@ router.patch('/:id/ativo', async (req, res) => {
   }
 });
 
-// 6. DELETE /api/produtos/:id - Remover produto
+// 6. DELETE /api/produtos/:id - Remover produto (apenas administrador)
 router.delete('/:id', async (req, res) => {
   const { id } = req.params;
 
   try {
-    const empresa = req.user?.empresa;
-    if (!empresa) {
-      return res.status(401).json({ error: 'Empresa do utilizador não identificada.' });
+    const authCheck = await autorizarRequisicaoProduto(req, 'produtos:excluir');
+    if (authCheck.erroStatus) {
+      return res.status(authCheck.erroStatus).json({ error: authCheck.erroMsg });
     }
+    const { escopo } = authCheck;
 
-    const { data, error } = await dbClient
-      .from('produtos')
-      .delete()
-      .eq('id', id)
-      .eq('empresa', empresa)
-      .select();
+    const queryDelete = aplicarEscopoEmpresa(
+      dbClient.from('produtos').delete().eq('id', id),
+      escopo
+    );
+
+    const { data, error } = await queryDelete.select();
 
     if (error) throw error;
 
