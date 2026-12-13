@@ -225,12 +225,10 @@ function aplicarRestricaoAprovacoesProdutos() {
   if (isOperador) {
     const tabAprovacoes = document.getElementById('tabAprovacoes');
     if (tabAprovacoes) {
-      const containerTab = tabAprovacoes.closest('button, li') || tabAprovacoes;
-      containerTab.style.display = 'none';
+      tabAprovacoes.style.display = 'none';
     }
 
-    const secaoAprovacoes =
-      document.getElementById('secaoAprovacoes') || document.getElementById('secaoAprovacoesContainer');
+    const secaoAprovacoes = document.getElementById('secaoAprovacoes');
     if (secaoAprovacoes) {
       secaoAprovacoes.style.display = 'none';
     }
@@ -241,27 +239,9 @@ function atualizarSubtituloItensCadastrados(quantidade) {
   const total = Number(quantidade || 0);
   const textoFormatado = `${total} ${total === 1 ? 'item cadastrado' : 'itens cadastrados'}`;
 
-  const idsCandidatos = [
-    'totalItensCadastrados',
-    'contadorItensCadastrados',
-    'subtituloProdutos',
-    'qtdProdutosCadastrados'
-  ];
-
-  for (const id of idsCandidatos) {
-    const el = document.getElementById(id);
-    if (el) {
-      el.textContent = textoFormatado;
-      return;
-    }
-  }
-
-  const h1Produtos = Array.from(document.querySelectorAll('h1')).find(
-    (h) => (h.textContent || '').trim().toLowerCase() === 'produtos'
-  );
-  const irmaoTexto = h1Produtos?.nextElementSibling;
-  if (irmaoTexto && /carregando|itens cadastrados|item cadastrado/i.test(irmaoTexto.textContent || '')) {
-    irmaoTexto.textContent = textoFormatado;
+  const badgeTotal = document.getElementById('totalItensBadge');
+  if (badgeTotal) {
+    badgeTotal.textContent = textoFormatado;
   }
 }
 
@@ -295,9 +275,13 @@ async function inicializarPaginaProdutos() {
     user.user_metadata?.full_name ||
     'Usuário';
   const userNameElem = document.getElementById('userName');
+  const userRoleElem = document.getElementById('userRole');
   const userAvatarElem = document.getElementById('userAvatar');
 
   if (userNameElem) userNameElem.textContent = nomeCompleto;
+  if (userRoleElem) {
+    userRoleElem.textContent = ehOperadorAtual() ? 'Operador' : 'Administrador';
+  }
   if (userAvatarElem) {
     const names = nomeCompleto.trim().split(' ').filter(Boolean);
     userAvatarElem.textContent =
@@ -309,6 +293,9 @@ async function inicializarPaginaProdutos() {
   setupTopbarDropdowns();
   setupAbasNavegacao();
   setupListenersLote();
+  setupModalEvents();
+  setupConfirmacaoExclusao();
+  setupModalSuporte();
 
   await carregarFornecedoresSugestao();
   await carregarProdutos();
@@ -355,20 +342,6 @@ async function inicializarPaginaProdutos() {
   });
 
   document.getElementById('btnExportar')?.addEventListener('click', exportarProdutosCSV);
-
-  document.getElementById('prodCategoria')?.addEventListener('input', (e) => {
-    const id = document.getElementById('prodId')?.value;
-    const skuInput = document.getElementById('prodSku');
-    if (!id && skuInput) {
-      skuInput.value = gerarSKU(e.target.value);
-    }
-  });
-
-  if (typeof setupModalEvents === 'function') {
-    setupModalEvents();
-  }
-  setupConfirmacaoExclusao();
-  setupModalSuporte();
 }
 
 if (document.readyState === 'loading') {
@@ -402,44 +375,15 @@ function atualizarContadoresFiltro() {
 
   atualizarSubtituloItensCadastrados(totalTodos);
 
-  const mapaContadores = {
-    countFiltroTodos: totalTodos,
-    contadorTodos: totalTodos,
-    countFiltroNormal: totalNormal,
-    contadorNormal: totalNormal,
-    countFiltroBaixo: totalBaixo,
-    contadorEstoqueBaixo: totalBaixo,
-    countFiltroInativo: totalInativo,
-    contadorInativo: totalInativo
-  };
+  const countTodos = document.getElementById('countFiltroTodos');
+  const countNormal = document.getElementById('countFiltroNormal');
+  const countBaixo = document.getElementById('countFiltroBaixo');
+  const countInativo = document.getElementById('countFiltroInativo');
 
-  Object.entries(mapaContadores).forEach(([id, valor]) => {
-    const el = document.getElementById(id);
-    if (el) {
-      el.textContent = String(valor);
-    }
-  });
-
-  document.querySelectorAll('.btn-filtro-status').forEach((btn) => {
-    const status = btn.getAttribute('data-status');
-    const valorStatus =
-      status === 'todos'
-        ? totalTodos
-        : status === 'normal'
-          ? totalNormal
-          : status === 'baixo' || status === 'critico'
-            ? totalBaixo
-            : status === 'inativo'
-              ? totalInativo
-              : null;
-
-    if (valorStatus === null) return;
-
-    const badge = btn.querySelector('[data-contador], .contador-filtro, span:last-child');
-    if (badge && badge !== btn) {
-      badge.textContent = `(${valorStatus})`;
-    }
-  });
+  if (countTodos) countTodos.textContent = `(${totalTodos})`;
+  if (countNormal) countNormal.textContent = `(${totalNormal})`;
+  if (countBaixo) countBaixo.textContent = `(${totalBaixo})`;
+  if (countInativo) countInativo.textContent = `(${totalInativo})`;
 }
 
 function aplicarFiltros() {
@@ -473,10 +417,6 @@ function setupAbasNavegacao() {
   const tabSolicitacoes = document.getElementById('tabSolicitacoes');
   const tabAprovacoes = document.getElementById('tabAprovacoes');
 
-  const secaoCatalogo = document.getElementById('secaoCatalogo');
-  const secaoSolicitacoes = document.getElementById('secaoSolicitacoes');
-  const secaoAprovacoes = document.getElementById('secaoAprovacoes');
-
   if (!tabCatalogo || !tabSolicitacoes) return;
 
   const classeAtiva =
@@ -484,38 +424,259 @@ function setupAbasNavegacao() {
   const classeInativa =
     'flex items-center space-x-2 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 pb-2 transition-colors cursor-pointer';
 
-  tabCatalogo.addEventListener('click', () => {
-    tabCatalogo.className = classeAtiva;
-    tabSolicitacoes.className = classeInativa;
-    if (tabAprovacoes) tabAprovacoes.className = classeInativa;
+  const alternarAba = (nomeAba) => {
+    document.body.setAttribute('data-aba-ativa', nomeAba);
+    tabCatalogo.className = nomeAba === 'catalogo' ? classeAtiva : classeInativa;
+    tabSolicitacoes.className = nomeAba === 'solicitacoes' ? classeAtiva : classeInativa;
+    if (tabAprovacoes) {
+      tabAprovacoes.className = nomeAba === 'aprovacoes' ? classeAtiva : classeInativa;
+    }
+  };
 
-    secaoCatalogo?.classList.remove('hidden');
-    secaoSolicitacoes?.classList.add('hidden');
-    secaoAprovacoes?.classList.add('hidden');
-  });
+  tabCatalogo.addEventListener('click', () => alternarAba('catalogo'));
+  tabSolicitacoes.addEventListener('click', () => alternarAba('solicitacoes'));
 
-  tabSolicitacoes.addEventListener('click', () => {
-    tabSolicitacoes.className = classeAtiva;
-    tabCatalogo.className = classeInativa;
-    if (tabAprovacoes) tabAprovacoes.className = classeInativa;
-
-    secaoSolicitacoes?.classList.remove('hidden');
-    secaoCatalogo?.classList.add('hidden');
-    secaoAprovacoes?.classList.add('hidden');
-  });
-
-  if (tabAprovacoes) {
+  if (tabAprovacoes && !ehOperadorAtual()) {
     tabAprovacoes.addEventListener('click', async () => {
-      tabAprovacoes.className = classeAtiva;
-      tabCatalogo.className = classeInativa;
-      tabSolicitacoes.className = classeInativa;
-
-      secaoAprovacoes?.classList.remove('hidden');
-      secaoCatalogo?.classList.add('hidden');
-      secaoSolicitacoes?.classList.add('hidden');
-
+      alternarAba('aprovacoes');
       await carregarProdutosPendentes();
     });
+  }
+}
+
+// =========================================================
+// MODAL DE CADASTRO E EDIÇÃO DE PRODUTO
+// =========================================================
+function atualizarPreviewMargemModal() {
+  const previewEl = document.getElementById('previewMargemModal');
+  if (!previewEl) return;
+
+  const custo = tratarPrecoInput(document.getElementById('prodPrecoCusto')?.value);
+  const venda = tratarPrecoInput(document.getElementById('prodPrecoVenda')?.value);
+  const { temMargem, lucroBruto, margemPercentual } = calcularDadosMargem(custo, venda);
+
+  if (!temMargem) {
+    previewEl.textContent = '';
+    return;
+  }
+
+  const sinal = margemPercentual >= 0 ? '+' : '';
+  previewEl.textContent = `${sinal}${margemPercentual.toFixed(1)}% (${formatarMoedaBRL(lucroBruto)})`;
+  previewEl.className =
+    margemPercentual >= 0
+      ? 'text-[10px] font-bold text-emerald-600 dark:text-emerald-400'
+      : 'text-[10px] font-bold text-rose-600 dark:text-rose-400';
+}
+
+function abrirModalNovoProduto() {
+  const modal = document.getElementById('modalProduto');
+  const form = document.getElementById('formProduto');
+  const titulo = document.getElementById('modalTitulo');
+
+  if (!modal || !form) return;
+
+  form.reset();
+  const inputId = document.getElementById('prodId');
+  const inputSku = document.getElementById('prodSku');
+  if (inputId) inputId.value = '';
+  if (inputSku) inputSku.value = gerarSKU('');
+  if (titulo) titulo.textContent = 'Novo Produto';
+
+  atualizarPreviewMargemModal();
+  modal.classList.remove('hidden');
+}
+
+function fecharModalProduto() {
+  const modal = document.getElementById('modalProduto');
+  if (modal) modal.classList.add('hidden');
+}
+
+function editarProduto(id) {
+  const produto = produtosCache.find((item) => String(item.id) === String(id));
+  if (!produto) {
+    mostrarNotificacaoToast('Produto não encontrado para edição.', 'erro');
+    return;
+  }
+
+  const modal = document.getElementById('modalProduto');
+  const titulo = document.getElementById('modalTitulo');
+  if (!modal) return;
+
+  if (titulo) titulo.textContent = 'Editar Produto';
+
+  const setVal = (elId, val) => {
+    const el = document.getElementById(elId);
+    if (el) el.value = val ?? '';
+  };
+
+  setVal('prodId', produto.id);
+  setVal('prodNome', produto.nome || '');
+  setVal('prodSku', produto.sku || '');
+  setVal('prodCategoria', produto.categoria || '');
+  setVal('prodFornecedor', produto.fornecedor || '');
+  setVal('prodPrecoCusto', Number(produto.preco_custo || 0) > 0 ? Number(produto.preco_custo) : '');
+  setVal('prodPrecoVenda', Number(produto.preco_venda ?? produto.preco ?? 0));
+  setVal('prodEstoque', Number(produto.estoque ?? produto.quantidade ?? 0));
+  setVal('prodEstoqueMinimo', Number(produto.quantidade_minima ?? produto.estoque_minimo ?? 12));
+
+  atualizarPreviewMargemModal();
+  modal.classList.remove('hidden');
+}
+
+let isSalvandoProduto = false;
+
+function setupModalEvents() {
+  const modal = document.getElementById('modalProduto');
+  const form = document.getElementById('formProduto');
+  const btnNovo = document.getElementById('btnNovoProduto');
+  const btnFechar = document.getElementById('btnFecharModal');
+  const btnCancelar = document.getElementById('btnCancelarModal');
+
+  btnNovo?.addEventListener('click', abrirModalNovoProduto);
+  btnFechar?.addEventListener('click', fecharModalProduto);
+  btnCancelar?.addEventListener('click', fecharModalProduto);
+
+  modal?.addEventListener('click', (e) => {
+    if (e.target === modal) fecharModalProduto();
+  });
+
+  document.getElementById('prodCategoria')?.addEventListener('input', (e) => {
+    const id = document.getElementById('prodId')?.value;
+    const skuInput = document.getElementById('prodSku');
+    if (!id && skuInput) {
+      skuInput.value = gerarSKU(e.target.value);
+    }
+  });
+
+  document.getElementById('prodPrecoCusto')?.addEventListener('input', atualizarPreviewMargemModal);
+  document.getElementById('prodPrecoVenda')?.addEventListener('input', atualizarPreviewMargemModal);
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (isSalvandoProduto) return;
+
+    const id = (document.getElementById('prodId')?.value || '').trim();
+    const nome = (document.getElementById('prodNome')?.value || '').trim();
+    const categoria = (document.getElementById('prodCategoria')?.value || '').trim();
+    const sku = (document.getElementById('prodSku')?.value || '').trim() || gerarSKU(categoria);
+    const fornecedor = (document.getElementById('prodFornecedor')?.value || '').trim();
+    const precoCusto = tratarPrecoInput(document.getElementById('prodPrecoCusto')?.value);
+    const precoVenda = tratarPrecoInput(document.getElementById('prodPrecoVenda')?.value);
+    const estoque = parseInt(document.getElementById('prodEstoque')?.value || '0', 10) || 0;
+    const minimoRaw = document.getElementById('prodEstoqueMinimo')?.value;
+    const quantidadeMinima = minimoRaw ? Math.max(1, parseInt(minimoRaw, 10) || 12) : 12;
+
+    if (!nome || !categoria) {
+      mostrarNotificacaoToast('Preencha o nome e a categoria do produto.', 'erro');
+      return;
+    }
+
+    const payload = {
+      nome,
+      sku,
+      categoria,
+      fornecedor,
+      preco_custo: precoCusto,
+      preco_venda: precoVenda,
+      preco: precoVenda,
+      estoque,
+      quantidade: estoque,
+      quantidade_minima: quantidadeMinima,
+      estoque_minimo: quantidadeMinima
+    };
+
+    const btnSubmit = form.querySelector('button[type="submit"]');
+    const textoOriginal = btnSubmit?.textContent || 'Salvar Produto';
+    isSalvandoProduto = true;
+    if (btnSubmit) {
+      btnSubmit.disabled = true;
+      btnSubmit.textContent = 'Salvando...';
+    }
+
+    try {
+      const url = id ? `/api/produtos/${encodeURIComponent(id)}` : '/api/produtos';
+      const method = id ? 'PUT' : 'POST';
+
+      const res = await fetchSeguraProdutos(url, {
+        method,
+        body: JSON.stringify(payload)
+      });
+
+      if (!res) return;
+
+      const data = await res.json().catch(() => ({}));
+
+      if (res.ok) {
+        const chaveMeta = data.id || id || sku;
+        salvarMetaLocalProduto(chaveMeta, {
+          preco_custo: precoCusto,
+          quantidade_minima: quantidadeMinima,
+          fornecedor
+        });
+        salvarMetaLocalProduto(`nome:${nome.toLowerCase()}`, {
+          preco_custo: precoCusto,
+          quantidade_minima: quantidadeMinima,
+          fornecedor
+        });
+
+        fecharModalProduto();
+        const isPendente = data.status === 'pendente' || (!id && ehOperadorAtual());
+        mostrarNotificacaoToast(
+          id
+            ? 'Produto atualizado com sucesso!'
+            : isPendente
+              ? 'Produto enviado para aprovação do administrador!'
+              : 'Produto cadastrado com sucesso!',
+          'sucesso'
+        );
+
+        await carregarProdutos();
+        if (!ehOperadorAtual()) {
+          await carregarProdutosPendentes();
+        }
+      } else {
+        mostrarNotificacaoToast(data.error || 'Erro ao salvar produto.', 'erro');
+      }
+    } catch (err) {
+      mostrarNotificacaoToast('Erro de comunicação ao salvar o produto.', 'erro');
+    } finally {
+      isSalvandoProduto = false;
+      if (btnSubmit) {
+        btnSubmit.disabled = false;
+        btnSubmit.textContent = textoOriginal;
+      }
+    }
+  });
+}
+
+let isAlternandoStatus = false;
+
+async function alternarStatusProduto(id, novoAtivo) {
+  if (isAlternandoStatus) return;
+  isAlternandoStatus = true;
+
+  try {
+    const res = await fetchSeguraProdutos(`/api/produtos/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ ativo: Boolean(novoAtivo) })
+    });
+
+    if (!res) return;
+
+    if (res.ok) {
+      mostrarNotificacaoToast(
+        novoAtivo ? 'Produto ativado no catálogo!' : 'Produto desativado no catálogo.',
+        'sucesso'
+      );
+      await carregarProdutos();
+    } else {
+      const data = await res.json().catch(() => ({}));
+      mostrarNotificacaoToast(data.error || 'Não foi possível alterar o status do produto.', 'erro');
+    }
+  } catch (err) {
+    mostrarNotificacaoToast('Erro de comunicação ao alterar o status.', 'erro');
+  } finally {
+    isAlternandoStatus = false;
   }
 }
 
@@ -862,7 +1023,6 @@ async function renderizarTabelaAprovacoes(pendentes) {
   const badgeAprovacoes = document.getElementById('badgeTabAprovacoes');
   const badgeSolicitacoes = document.getElementById('badgeTabSolicitacoes');
   const badgeMenuProdutos = document.getElementById('badgeMenuProdutos');
-  const secaoAprovacoes = document.getElementById('secaoAprovacoes');
   const containerAcoesLote = document.getElementById('containerAcoesEmMassa');
 
   const isOperador = ehOperadorAtual();
@@ -928,10 +1088,6 @@ async function renderizarTabelaAprovacoes(pendentes) {
     } else {
       badgeMenuProdutos.classList.add('hidden');
     }
-  }
-
-  if (secaoAprovacoes && qtdAprovacoes > 0) {
-    secaoAprovacoes.classList.remove('hidden');
   }
 
   if (!tbody) return;
@@ -1259,32 +1415,28 @@ function renderizarTabela(lista) {
       criarElementoProd('span', `px-2.5 py-1 rounded-full text-[11px] font-semibold ${statusClass}`, statusLabel)
     );
 
-    // Coluna 7: Ações (ícones de editar, alternar status e excluir)
+    // Coluna 7: Ações (Editar, Alternar Status e Excluir)
     const tdAcoes = criarElementoProd('td', 'py-3.5 px-6 text-right space-x-1 whitespace-nowrap');
 
-    if (typeof window.editarProduto === 'function') {
-      tdAcoes.appendChild(
-        criarBotaoIconeAcao(
-          'Editar produto',
-          'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1A2D26]',
-          'fa-regular fa-pen-to-square text-xs',
-          () => window.editarProduto(p.id)
-        )
-      );
-    }
+    tdAcoes.appendChild(
+      criarBotaoIconeAcao(
+        'Editar produto',
+        'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1A2D26]',
+        'fa-regular fa-pen-to-square text-xs',
+        () => editarProduto(p.id)
+      )
+    );
 
-    if (typeof window.alternarStatusProduto === 'function') {
-      tdAcoes.appendChild(
-        criarBotaoIconeAcao(
-          ativo ? 'Desativar produto' : 'Ativar produto',
-          ativo
-            ? 'text-slate-500 dark:text-slate-400 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30'
-            : 'text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30',
-          ativo ? 'fa-solid fa-circle-pause text-xs' : 'fa-solid fa-circle-play text-xs',
-          () => window.alternarStatusProduto(p.id, !ativo)
-        )
-      );
-    }
+    tdAcoes.appendChild(
+      criarBotaoIconeAcao(
+        ativo ? 'Desativar produto' : 'Ativar produto',
+        ativo
+          ? 'text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30'
+          : 'text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30',
+        ativo ? 'fa-solid fa-toggle-on text-sm' : 'fa-solid fa-toggle-off text-sm',
+        () => alternarStatusProduto(p.id, !ativo)
+      )
+    );
 
     const btnExcluir = criarBotaoIconeAcao(
       'Excluir produto',
@@ -1302,91 +1454,77 @@ function renderizarTabela(lista) {
   tbody.replaceChildren(frag);
 }
 
-// Confirmação de exclusão segura por DOM (sem innerHTML nem criação de <strong> a partir do nome)
-function confirmarExclusaoProduto(id, nomeProdutoExplicitado = null) {
+let isExcluindoProduto = false;
+
+async function executarExclusaoProduto(idAlvo) {
+  if (!idAlvo || isExcluindoProduto) return;
+  isExcluindoProduto = true;
+
+  try {
+    const res = await fetchSeguraProdutos(`/api/produtos/${encodeURIComponent(idAlvo)}`, {
+      method: 'DELETE'
+    });
+    if (!res) return;
+
+    if (res.ok) {
+      mostrarNotificacaoToast('Produto excluído com sucesso!', 'sucesso');
+      await carregarProdutos();
+      if (!ehOperadorAtual()) {
+        await carregarProdutosPendentes();
+      }
+    } else {
+      const data = await res.json().catch(() => ({}));
+      mostrarNotificacaoToast(data.error || 'Erro ao excluir o produto.', 'erro');
+    }
+  } catch (err) {
+    mostrarNotificacaoToast('Ocorreu um erro de comunicação com o servidor.', 'erro');
+  } finally {
+    isExcluindoProduto = false;
+  }
+}
+
+async function confirmarExclusaoProduto(id, nomeProdutoExplicitado = null) {
   const produtoEncontrado = produtosCache.find((item) => String(item.id) === String(id));
   const nomeLiteral = String(nomeProdutoExplicitado ?? produtoEncontrado?.nome ?? 'este produto');
 
   produtoParaExcluirId = id;
+  const mensagem = `Deseja realmente excluir o produto "${nomeLiteral}"? Esta ação não pode ser desfeita.`;
 
-  const modal = document.getElementById('modalConfirmarExclusao') || document.getElementById('modal-confirmar-exclusao');
-  const containerMensagem =
-    document.getElementById('mensagemConfirmacaoExclusao') ||
-    document.getElementById('nomeProdutoExclusao') ||
-    document.getElementById('mensagem-confirmacao-exclusao');
-
-  if (containerMensagem) {
-    containerMensagem.textContent = nomeLiteral;
+  let confirmado = false;
+  if (typeof window.mostrarConfirmacaoCustomizada === 'function') {
+    confirmado = await window.mostrarConfirmacaoCustomizada(mensagem, 'perigo');
+  } else {
+    confirmado = confirm(mensagem);
   }
 
-  if (modal) {
-    modal.classList.remove('hidden');
+  if (confirmado) {
+    await executarExclusaoProduto(id);
   }
+  produtoParaExcluirId = null;
 }
 
 function fecharModalConfirmacao() {
   produtoParaExcluirId = null;
-  const modal = document.getElementById('modalConfirmarExclusao') || document.getElementById('modal-confirmar-exclusao');
+  const modal = document.getElementById('modalConfirmacaoCustom');
   if (modal) {
     modal.classList.add('hidden');
   }
 }
 
-let isExcluindoProduto = false;
-
 function setupConfirmacaoExclusao() {
-  const btnConfirmar =
-    document.getElementById('btnConfirmarExclusao') || document.getElementById('btn-confirmar-exclusao');
-  const btnCancelar =
-    document.getElementById('btnCancelarExclusao') || document.getElementById('btn-cancelar-exclusao');
-
-  btnCancelar?.addEventListener('click', fecharModalConfirmacao);
-
-  if (!btnConfirmar) return;
-
-  btnConfirmar.addEventListener('click', async () => {
-    if (!produtoParaExcluirId || isExcluindoProduto) return;
-
-    isExcluindoProduto = true;
-    const idAlvo = produtoParaExcluirId;
-    const textoOriginal = btnConfirmar.textContent;
-    btnConfirmar.disabled = true;
-    btnConfirmar.classList.add('opacity-75', 'cursor-not-allowed', 'pointer-events-none');
-    btnConfirmar.textContent = 'Excluindo...';
-
-    try {
-      const res = await fetchSeguraProdutos(`/api/produtos/${encodeURIComponent(idAlvo)}`, {
-        method: 'DELETE'
-      });
-      if (!res) return;
-
-      if (res.ok) {
-        fecharModalConfirmacao();
-        mostrarNotificacaoToast('Produto excluído com sucesso!', 'sucesso');
-        await carregarProdutos();
-        await carregarProdutosPendentes();
-      } else {
-        const data = await res.json().catch(() => ({}));
-        mostrarNotificacaoToast(data.error || 'Erro ao excluir o produto.', 'erro');
-        fecharModalConfirmacao();
-      }
-    } catch (err) {
-      mostrarNotificacaoToast('Ocorreu um erro de comunicação com o servidor.', 'erro');
-      fecharModalConfirmacao();
-    } finally {
-      isExcluindoProduto = false;
-      btnConfirmar.disabled = false;
-      btnConfirmar.classList.remove('opacity-75', 'cursor-not-allowed', 'pointer-events-none');
-      btnConfirmar.textContent = textoOriginal;
-    }
-  });
+  // Mantido para compatibilidade com inicialização
 }
 
 function mostrarNotificacaoToast(mensagem, tipo = 'sucesso') {
+  if (typeof window.showToast === 'function') {
+    window.showToast(mensagem, tipo);
+    return;
+  }
+
   const container = document.getElementById('toastContainer') || document.body;
   const toast = criarElementoProd(
     'div',
-    `fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg text-xs font-semibold text-white transition-opacity ${
+    `px-4 py-3 rounded-xl shadow-lg text-xs font-semibold text-white pointer-events-auto transition-opacity ${
       tipo === 'erro' ? 'bg-rose-600' : 'bg-emerald-600'
     }`,
     mensagem
@@ -1451,7 +1589,7 @@ function exportarProdutosCSV() {
 
 window.atualizarEstadoSelecaoAprovacoes = atualizarEstadoSelecaoAprovacoes;
 window.moderarProduto = moderarProduto;
-window.editarProduto = window.editarProduto || null;
-window.alternarStatusProduto = window.alternarStatusProduto || null;
+window.editarProduto = editarProduto;
+window.alternarStatusProduto = alternarStatusProduto;
 window.confirmarExclusaoProduto = confirmarExclusaoProduto;
 window.fecharModalConfirmacao = fecharModalConfirmacao;
