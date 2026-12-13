@@ -7,6 +7,8 @@ const barramentoCache = require('../helpers/barramentoCache');
 const cachePerfil = new Map();
 const TETO_CACHE_PERFIL_MS = 60 * 1000;
 
+const COLUNAS_USUARIO_PUBLICAS = 'id, nome, email, cargo, empresa, cnpj, regiao, ativo, data_cadastro';
+
 function limparCachePerfilLocal(identificador) {
   if (!identificador) {
     cachePerfil.clear();
@@ -148,7 +150,7 @@ router.post('/register', async (req, res) => {
 
     const { data: conviteData, error: conviteError } = await supabaseAdmin
       .from('convites_empresas')
-      .select('*')
+      .select('id, empresa_nome, expires_at')
       .eq('codigo', codigoLimpo)
       .in('tipo', ['registro', 'convite'])
       .eq('ativo', true)
@@ -189,14 +191,15 @@ router.post('/register', async (req, res) => {
       cnpj: cnpj,
       regiao: regiao || 'Nacional / PR',
       cargo: 'Administrador',
-      senha: userPassword,
       data_cadastro: new Date().toISOString(),
       ativo: true,
     };
 
-    const { error: dbError } = await supabaseAdmin
+    const { data: usuarioCriado, error: dbError } = await supabaseAdmin
       .from('usuarios')
-      .upsert([payloadUsuario], { onConflict: 'id' });
+      .upsert([payloadUsuario], { onConflict: 'id' })
+      .select(COLUNAS_USUARIO_PUBLICAS)
+      .single();
 
     if (dbError) {
       return res.status(400).json({ error: 'Erro ao salvar dados do utilizador: ' + dbError.message });
@@ -209,7 +212,7 @@ router.post('/register', async (req, res) => {
 
     return res.status(201).json({
       message: 'Conta criada com sucesso!',
-      user: authData.user,
+      usuario: usuarioCriado,
     });
   } catch (err) {
     console.error('Erro interno no registro:', err);
@@ -233,7 +236,7 @@ router.post('/recuperar-senha-direta', async (req, res) => {
   try {
     const { data: conviteData, error: conviteError } = await supabaseAdmin
       .from('convites_empresas')
-      .select('*')
+      .select('id, expires_at')
       .eq('codigo', codigoConvite.trim())
       .eq('tipo', 'recuperacao')
       .eq('ativo', true)
@@ -270,11 +273,6 @@ router.post('/recuperar-senha-direta', async (req, res) => {
     });
 
     await supabaseAdmin
-      .from('usuarios')
-      .update({ senha: novaSenha })
-      .eq('id', utilizadorAuth.id);
-
-    await supabaseAdmin
       .from('convites_empresas')
       .update({ ativo: false })
       .eq('id', conviteData.id);
@@ -292,7 +290,7 @@ router.post('/gerar-chave-recuperacao', autenticarToken, async (req, res) => {
   try {
     const { data: admin, error: erroAdmin } = await supabaseAdmin
       .from('usuarios')
-      .select('*')
+      .select('id, cargo, role, empresa, ativo')
       .eq('id', adminId)
       .maybeSingle();
 
@@ -321,7 +319,7 @@ router.post('/gerar-chave-recuperacao', autenticarToken, async (req, res) => {
           created_at: new Date().toISOString(),
         },
       ])
-      .select()
+      .select('codigo')
       .single();
 
     if (insertError) throw insertError;
@@ -350,7 +348,7 @@ router.get('/perfil', autenticarToken, async (req, res) => {
       cachePerfil.delete(chaveCache);
     }
 
-    let query = supabaseAdmin.from('usuarios').select('*');
+    let query = supabaseAdmin.from('usuarios').select(COLUNAS_USUARIO_PUBLICAS);
 
     if (usuarioId) {
       query = query.eq('id', usuarioId);
@@ -378,11 +376,11 @@ router.get('/perfil', autenticarToken, async (req, res) => {
       id: usuario.id,
       nome: usuario.nome,
       email: usuario.email,
-      cargo: formatarCargo(usuario.cargo || usuario.role),
+      cargo: formatarCargo(usuario.cargo),
       empresa: usuario.empresa,
       cnpj: usuario.cnpj || '',
       regiao: usuario.regiao || '',
-      data_cadastro: usuario.data_cadastro || usuario.created_at,
+      data_cadastro: usuario.data_cadastro,
       ativo: true,
     };
 
@@ -514,7 +512,7 @@ router.post('/cadastrar', autenticarToken, async (req, res) => {
   try {
     const { data: admin, error: erroAdmin } = await supabaseAdmin
       .from('usuarios')
-      .select('*')
+      .select('id, cargo, role, empresa, cnpj, regiao, ativo')
       .eq('id', adminId)
       .maybeSingle();
 
@@ -546,7 +544,7 @@ router.post('/cadastrar', autenticarToken, async (req, res) => {
 
     const novoId = authData.user.id;
 
-    const { data, error: dbError } = await supabaseAdmin
+    const { data: funcionarioCriado, error: dbError } = await supabaseAdmin
       .from('usuarios')
       .upsert([
         {
@@ -559,18 +557,21 @@ router.post('/cadastrar', autenticarToken, async (req, res) => {
           data_nascimento: data_nascimento || null,
           email: email.trim(),
           cargo: cargo || 'operador',
-          senha,
           data_cadastro: new Date().toISOString(),
           ativo: true,
         },
       ], { onConflict: 'id' })
-      .select();
+      .select(COLUNAS_USUARIO_PUBLICAS)
+      .single();
 
     if (dbError) {
       return res.status(400).json({ error: dbError.message });
     }
 
-    return res.status(201).json({ message: 'Funcionário cadastrado com sucesso!', data });
+    return res.status(201).json({
+      message: 'Funcionário cadastrado com sucesso!',
+      usuario: funcionarioCriado,
+    });
   } catch (err) {
     console.error('Erro interno no servidor ao cadastrar:', err);
     return res.status(500).json({ error: 'Erro interno no servidor.' });
@@ -588,7 +589,7 @@ router.delete('/excluir', autenticarToken, async (req, res) => {
   try {
     const { data: admin, error: erroAdmin } = await supabaseAdmin
       .from('usuarios')
-      .select('*')
+      .select('id, email, cargo, role, ativo')
       .eq('id', adminId)
       .maybeSingle();
 
@@ -601,16 +602,17 @@ router.delete('/excluir', autenticarToken, async (req, res) => {
       return res.status(403).json({ error: 'Acesso negado: apenas administradores podem excluir funcionários.' });
     }
 
-    if (admin.senha && admin.senha !== senha_admin) {
+    if (!admin.email) {
+      return res.status(401).json({ error: 'E-mail do administrador não encontrado para reautenticação.' });
+    }
+
+    const { error: authCheckError } = await supabase.auth.signInWithPassword({
+      email: admin.email,
+      password: senha_admin,
+    });
+
+    if (authCheckError) {
       return res.status(401).json({ error: 'Senha de administrador incorreta.' });
-    } else if (!admin.senha) {
-      const { error: authCheckError } = await supabase.auth.signInWithPassword({
-        email: admin.email,
-        password: senha_admin,
-      });
-      if (authCheckError) {
-        return res.status(401).json({ error: 'Senha de administrador incorreta.' });
-      }
     }
 
     if (admin.email.toLowerCase() === email.trim().toLowerCase()) {
@@ -619,7 +621,7 @@ router.delete('/excluir', autenticarToken, async (req, res) => {
 
     const { data: funcionario, error: erroBusca } = await supabaseAdmin
       .from('usuarios')
-      .select('*')
+      .select('id, email')
       .ilike('nome', nome.trim())
       .eq('cpf', cpf.trim())
       .ilike('email', email.trim())

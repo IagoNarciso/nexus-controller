@@ -16,6 +16,7 @@ const supabase = supabaseConfig.supabaseAdmin || supabaseConfig.supabase || supa
 
 const EMPRESA_DEMO = process.env.SEED_EMPRESA_DEMO || 'Nexus Demo';
 const SENHA_DEMO = process.env.SEED_DEMO_PASSWORD || 'demo123';
+const COLUNAS_USUARIO_SEED = 'id, nome, email, cargo, empresa, cnpj, regiao, ativo, data_cadastro';
 
 async function executarSeed() {
   console.log(`🔄 A iniciar o reset e seed da empresa: "${EMPRESA_DEMO}"...\n`);
@@ -44,7 +45,7 @@ async function executarSeed() {
         cargo: 'admin',
         empresa: EMPRESA_DEMO,
         cnpj: '11.222.333/0001-44',
-        regiao: 'Montes Claros / MG'
+        regiao: 'Montes Claros / MG',
       },
       {
         nome: 'Operador Demonstração',
@@ -53,8 +54,8 @@ async function executarSeed() {
         cargo: 'funcionario',
         empresa: EMPRESA_DEMO,
         cnpj: '11.222.333/0001-44',
-        regiao: 'Montes Claros / MG'
-      }
+        regiao: 'Montes Claros / MG',
+      },
     ];
 
     const usuariosCriados = [];
@@ -69,8 +70,8 @@ async function executarSeed() {
           empresa: u.empresa,
           cnpj: u.cnpj,
           regiao: u.regiao,
-          cargo: u.cargo
-        }
+          cargo: u.cargo,
+        },
       });
 
       if (authError && !authError.message.includes('already registered')) {
@@ -90,20 +91,23 @@ async function executarSeed() {
 
       const { data: dbData, error: dbError } = await supabase
         .from('usuarios')
-        .upsert([
-          {
-            ...(userId ? { id: userId } : {}),
-            nome: u.nome,
-            email: u.email,
-            senha: u.senha,
-            cargo: u.cargo,
-            empresa: u.empresa,
-            cnpj: u.cnpj,
-            regiao: u.regiao,
-            data_cadastro: new Date().toISOString()
-          }
-        ], { onConflict: 'email' })
-        .select()
+        .upsert(
+          [
+            {
+              ...(userId ? { id: userId } : {}),
+              nome: u.nome,
+              email: u.email,
+              cargo: u.cargo,
+              empresa: u.empresa,
+              cnpj: u.cnpj,
+              regiao: u.regiao,
+              ativo: true,
+              data_cadastro: new Date().toISOString(),
+            },
+          ],
+          { onConflict: 'email' }
+        )
+        .select(COLUNAS_USUARIO_SEED)
         .single();
 
       if (dbError) throw new Error(`Erro ao inserir utilizador na tabela pública: ${dbError.message}`);
@@ -125,7 +129,7 @@ async function executarSeed() {
           telefone: '(11) 98765-4321',
           categoria: 'Hardware',
           usuario_id: adminId,
-          empresa: EMPRESA_DEMO
+          empresa: EMPRESA_DEMO,
         },
         {
           nome: 'Global Suprimentos',
@@ -133,10 +137,10 @@ async function executarSeed() {
           telefone: '(38) 99876-1234',
           categoria: 'Periféricos',
           usuario_id: adminId,
-          empresa: EMPRESA_DEMO
-        }
+          empresa: EMPRESA_DEMO,
+        },
       ])
-      .select();
+      .select('id, nome');
 
     if (errFornecedores) throw new Error(`Erro ao criar fornecedores: ${errFornecedores.message}`);
     console.log('✅ Fornecedores registados!');
@@ -150,48 +154,48 @@ async function executarSeed() {
           nome: 'Monitor Gamer 27" 144Hz',
           sku: 'HAR-10452',
           categoria: 'Hardware',
-          preco_venda: 1450.00,
+          preco_venda: 1450.0,
           estoque: 18,
           usuario_id: adminId,
           empresa: EMPRESA_DEMO,
           ativo: true,
-          status: 'aprovado'
+          status: 'aprovado',
         },
         {
           nome: 'Teclado Mecânico Sem Fio',
           sku: 'PER-28910',
           categoria: 'Periféricos',
-          preco_venda: 380.00,
+          preco_venda: 380.0,
           estoque: 28,
           usuario_id: adminId,
           empresa: EMPRESA_DEMO,
           ativo: true,
-          status: 'aprovado'
+          status: 'aprovado',
         },
         {
           nome: 'SSD NVMe 1TB PCIe 4.0',
           sku: 'ARM-55320',
           categoria: 'Armazenamento',
-          preco_venda: 520.00,
+          preco_venda: 520.0,
           estoque: 4,
           usuario_id: adminId,
           empresa: EMPRESA_DEMO,
           ativo: true,
-          status: 'aprovado'
+          status: 'aprovado',
         },
         {
           nome: 'Headset Wireless 7.1',
           sku: 'PER-77412',
           categoria: 'Periféricos',
-          preco_venda: 490.00,
+          preco_venda: 490.0,
           estoque: 15,
           usuario_id: operadorId,
           empresa: EMPRESA_DEMO,
           ativo: true,
-          status: 'pendente'
-        }
+          status: 'pendente',
+        },
       ])
-      .select();
+      .select('id, nome, preco_venda');
 
     if (errProdutos) throw new Error(`Erro ao criar produtos: ${errProdutos.message}`);
     console.log('✅ Produtos cadastrados!');
@@ -215,8 +219,8 @@ async function executarSeed() {
               observacao: observacao,
               lida: false,
               usuario_id: adminId,
-              empresa: EMPRESA_DEMO
-            }
+              empresa: EMPRESA_DEMO,
+            },
           ]);
         if (!error) return;
         ultimoErro = error;
