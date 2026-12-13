@@ -91,7 +91,9 @@ if (barramentoCache?.assinar) {
 
 async function invalidarCachesEmTodasInstancias({ id = null, email = null } = {}) {
   limparCachePerfilLocal({ id, email });
-  await autenticarToken.limparCache({ id, email }, { propagar: true });
+  if (autenticarToken?.limparCache) {
+    await autenticarToken.limparCache({ id, email }, { propagar: true });
+  }
 }
 
 function calcularExpPerfilMs(req) {
@@ -139,6 +141,14 @@ async function obterSolicitanteAutorizado(req, acao) {
     .maybeSingle();
 
   if (error) {
+    console.error('[RBAC] Erro ao consultar tabela usuarios em obterSolicitanteAutorizado:', {
+      acao,
+      usuarioId,
+      message: error.message,
+      code: error.code,
+      details: error.details,
+      hint: error.hint,
+    });
     return { erroStatus: 503, erroMsg: 'Falha temporária ao consultar permissão do usuário.' };
   }
 
