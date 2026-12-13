@@ -3,6 +3,7 @@ const express = require('express');
 const router = express.Router();
 const { supabase, supabaseAdmin } = require('../config/supabase');
 const autenticarToken = require('../middlewares/auth');
+const { limiterLogin, limiterRecuperacao } = require('../middlewares/rateLimiter');
 const barramentoCache = require('../helpers/barramentoCache');
 
 const cachePerfil = new Map();
@@ -341,7 +342,7 @@ async function buscarUsuarioAuthPorEmail(email) {
   return null;
 }
 
-router.post('/login', async (req, res) => {
+router.post('/login', limiterLogin, async (req, res) => {
   const { email, password, senha } = req.body;
   const userPassword = password || senha;
 
@@ -516,7 +517,7 @@ router.post('/register', async (req, res) => {
   }
 });
 
-router.post('/recuperar-senha-direta', async (req, res) => {
+router.post('/recuperar-senha-direta', limiterRecuperacao, async (req, res) => {
   const { email, novaSenha, codigoConvite } = req.body;
 
   if (!email || !novaSenha || !codigoConvite) {
@@ -834,7 +835,6 @@ router.post('/cadastrar', autenticarToken, async (req, res) => {
     }
     const admin = authCheck.solicitante;
 
-    // Empresa, empresa_id e CNPJ são sempre derivados da sessão autorizada do administrador
     const emailLimpo = normalizarEmail(email);
     const empresaVinculada = admin.empresa;
     const empresaIdVinculado = admin.empresa_id || null;
@@ -980,16 +980,17 @@ router.delete('/excluir', autenticarToken, async (req, res) => {
     );
 
     const { error: erroExclusao } = await queryExclusao;
-
     if (erroExclusao) {
       return res.status(400).json({ error: erroExclusao.message });
     }
 
-    await supabaseAdmin.auth.admin.deleteUser(funcionario.id);
+    await supabaseAdmin.auth.admin.deleteUser(funcionario.id).catch((authErr) => {
+      console.warn('Falha ao remover usuário do Auth após exclusão na tabela usuarios:', authErr?.message || authErr);
+    });
 
-    return res.status(200).json({ message: 'Funcionário excluído com sucesso!' });
+    return res.status(200).json({ message: 'Funcionário excluído com sucesso.' });
   } catch (err) {
-    console.error('Erro interno ao processar exclusão:', err);
+    console.error('Erro interno ao excluir funcionário:', err);
     return res.status(500).json({ error: 'Erro interno no servidor.' });
   }
 });

@@ -4,9 +4,12 @@ const cors = require('cors');
 require('dotenv').config();
 
 // Importação dos limitadores de taxa (Rate Limiting) para segurança corporativa
-const { limiterLogin, limiterGeral } = require('./middlewares/rateLimiter');
+const { limiterLogin, limiterRecuperacao, limiterGeral } = require('./middlewares/rateLimiter');
 
 const app = express();
+
+// Identifica o IP real do cliente atrás de proxy reverso / plataforma serverless (ex.: Vercel)
+app.set('trust proxy', 1);
 
 app.use(cors());
 app.use(express.json());
@@ -38,9 +41,23 @@ const dashboardRoutes = inspecionarRota('dashboard');
 const fornecedoresRoutes = inspecionarRota('fornecedores');
 const relatoriosRoutes = inspecionarRota('relatorios');
 
-// ⚠️ SEGURANÇA REFORÇADA: Aplica o limiterLogin especificamente na rota de autenticação/login
-app.use('/api/auth', limiterLogin, utilizadoresRoutes);
+// Aplica limitadores específicos nas operações de login e recuperação (sem afetar perfil ou outras rotas)
+const rotasLogin = ['/login', '/auth/login', '/entrar'];
+const rotasRecuperacao = [
+  '/recuperar-senha',
+  '/recuperar',
+  '/esqueci-senha',
+  '/forgot-password',
+  '/reset-password'
+];
 
+[utilizadoresRoutes].forEach((router) => {
+  if (!router || typeof router.use !== 'function') return;
+  router.use(rotasLogin, limiterLogin);
+  router.use(rotasRecuperacao, limiterRecuperacao);
+});
+
+app.use('/api/auth', utilizadoresRoutes);
 app.use('/api/produtos', produtosRoutes);
 app.use('/api/movimentacoes', movimentacoesRoutes);
 app.use('/api/solicitacoes', solicitacoesRoutes);
@@ -50,7 +67,7 @@ app.use('/api/relatorios', relatoriosRoutes);
 
 // Suporte para ambas as variações de endpoint (/api/utilizadores e /api/utilizador)
 app.use('/api/utilizadores', utilizadoresRoutes);
-app.use('/api/utilizador', utilizadoresRoutes); 
+app.use('/api/utilizador', utilizadoresRoutes);
 
 // Rota principal direciona para a tela de login correta (login.html)
 app.get('/', (req, res) => {
