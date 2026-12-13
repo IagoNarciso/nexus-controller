@@ -1,9 +1,21 @@
 require('dotenv').config();
 const supabaseConfig = require('./src/config/supabase');
 
-const supabase = supabaseConfig.supabase || supabaseConfig;
+// Bloqueio explícito contra execução acidental em produção
+if (process.env.NODE_ENV === 'production') {
+  console.error('❌ BLOQUEADO: seed.js não pode ser executado com NODE_ENV=production.');
+  process.exit(1);
+}
 
-const EMPRESA_DEMO = 'Nexus Demo';
+if (process.env.ALLOW_SEED_DEMO !== 'true') {
+  console.error('❌ BLOQUEADO: Defina ALLOW_SEED_DEMO=true no ambiente de demonstração para executar o seed.');
+  process.exit(1);
+}
+
+const supabase = supabaseConfig.supabaseAdmin || supabaseConfig.supabase || supabaseConfig;
+
+const EMPRESA_DEMO = process.env.SEED_EMPRESA_DEMO || 'Nexus Demo';
+const SENHA_DEMO = process.env.SEED_DEMO_PASSWORD || 'demo123';
 
 async function executarSeed() {
   console.log(`🔄 A iniciar o reset e seed da empresa: "${EMPRESA_DEMO}"...\n`);
@@ -11,7 +23,7 @@ async function executarSeed() {
   try {
     // 1. LIMPEZA SEGURA (Apenas dados da empresa de demonstração)
     console.log('🧹 A limpar registos antigos da conta de demonstração...');
-    
+
     await supabase.from('movimentacoes').delete().eq('empresa', EMPRESA_DEMO);
     await supabase.from('solicitacoes').delete().eq('empresa', EMPRESA_DEMO);
     await supabase.from('produtos').delete().eq('empresa', EMPRESA_DEMO);
@@ -27,8 +39,8 @@ async function executarSeed() {
     const usuariosDemo = [
       {
         nome: 'Admin Demonstração',
-        email: 'admin@nexusdemo.com',
-        senha: 'demo123',
+        email: process.env.SEED_ADMIN_EMAIL || 'admin@nexusdemo.com',
+        senha: SENHA_DEMO,
         cargo: 'admin',
         empresa: EMPRESA_DEMO,
         cnpj: '11.222.333/0001-44',
@@ -36,8 +48,8 @@ async function executarSeed() {
       },
       {
         nome: 'Operador Demonstração',
-        email: 'operador@nexusdemo.com',
-        senha: 'demo123',
+        email: process.env.SEED_OPERATOR_EMAIL || 'operador@nexusdemo.com',
+        senha: SENHA_DEMO,
         cargo: 'funcionario',
         empresa: EMPRESA_DEMO,
         cnpj: '11.222.333/0001-44',
@@ -48,7 +60,6 @@ async function executarSeed() {
     const usuariosCriados = [];
 
     for (const u of usuariosDemo) {
-      // Cria ou recupera no Supabase Auth usando o admin API
       const { data: authData, error: authError } = await supabase.auth.admin.createUser({
         email: u.email,
         password: u.senha,
@@ -66,15 +77,17 @@ async function executarSeed() {
         throw new Error(`Erro ao criar utilizador Auth (${u.email}): ${authError.message}`);
       }
 
-      // Se já existir no Auth, buscamos o ID na tabela pública ou criamos
       let userId = authData?.user?.id;
-      
+
       if (!userId) {
-        const { data: existingUser } = await supabase.from('usuarios').select('id').eq('email', u.email).maybeSingle();
+        const { data: existingUser } = await supabase
+          .from('usuarios')
+          .select('id')
+          .eq('email', u.email)
+          .maybeSingle();
         userId = existingUser?.id;
       }
 
-      // Sincroniza na tabela pública `usuarios` (compatível com a sua rota /login e /perfil)
       const { data: dbData, error: dbError } = await supabase
         .from('usuarios')
         .upsert([
@@ -82,7 +95,7 @@ async function executarSeed() {
             ...(userId ? { id: userId } : {}),
             nome: u.nome,
             email: u.email,
-            senha: u.senha, // Mantido para compatibilidade com rotas como a de exclusão
+            senha: u.senha,
             cargo: u.cargo,
             empresa: u.empresa,
             cnpj: u.cnpj,
@@ -99,7 +112,7 @@ async function executarSeed() {
 
     const adminId = usuariosCriados[0].id;
     const operadorId = usuariosCriados[1].id;
-    console.log('✅ Utilizadores de demonstração criados com sucesso (Senha padrão: demo123)');
+    console.log('✅ Utilizadores de demonstração criados com sucesso!');
 
     // 3. CRIAR FORNECEDORES (Vinculados ao adminId)
     console.log('🚚 A registar fornecedores padrão...');
@@ -160,7 +173,7 @@ async function executarSeed() {
           sku: 'ARM-55320',
           categoria: 'Armazenamento',
           preco_venda: 520.00,
-          estoque: 4, // <= 12 para acionar o alerta de Estoque Baixo!
+          estoque: 4,
           usuario_id: adminId,
           empresa: EMPRESA_DEMO,
           ativo: true,
@@ -175,7 +188,7 @@ async function executarSeed() {
           usuario_id: operadorId,
           empresa: EMPRESA_DEMO,
           ativo: true,
-          status: 'pendente' // Fica na fila de aprovação para demonstração!
+          status: 'pendente'
         }
       ])
       .select();
@@ -230,8 +243,8 @@ async function executarSeed() {
     console.log('🎉 SEED CONCLUÍDO COM SUCESSO!');
     console.log('------------------------------------------------');
     console.log(`🏢 Empresa: ${EMPRESA_DEMO}`);
-    console.log('🔑 Login Admin: admin@nexusdemo.com | Senha: demo123');
-    console.log('🔑 Login Operador: operador@nexusdemo.com | Senha: demo123');
+    console.log(`🔑 Login Admin: ${usuariosDemo[0].email}`);
+    console.log(`🔑 Login Operador: ${usuariosDemo[1].email}`);
     console.log('------------------------------------------------');
 
     process.exit(0);
