@@ -547,7 +547,8 @@ async function alternarStatusUsuario(id, novoStatus, nomeFuncionario) {
   if (verificarSeEhOperador()) return;
   const acao = novoStatus ? 'ativar' : 'desativar';
   const confirmado = await mostrarConfirmacaoCustomizada(
-    `Tem a certeza de que deseja ${acao} o acesso de "${nomeFuncionario}"?`
+    `Tem a certeza de que deseja ${acao} o acesso de "${nomeFuncionario}"?`,
+    acao
   );
   if (!confirmado) return;
 
@@ -819,11 +820,56 @@ function mostrarNotificacaoToast(mensagem, tipo = 'sucesso') {
   }, 3500);
 }
 
-function mostrarConfirmacaoCustomizada(mensagem) {
+function obterConfigVisualConfirmacao(tipoAcao = 'excluir') {
+  const normalizado = String(tipoAcao || 'excluir').toLowerCase().trim();
+
+  if (normalizado === 'desativar') {
+    return {
+      titulo: 'Confirmar Desativação',
+      subtitulo: 'O acesso será bloqueado e poderá ser reativado depois.',
+      textoBotao: 'Sim, Desativar',
+      iconeClasse: 'fa-solid fa-ban text-base',
+      iconeBoxClasse:
+        'w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800/50 flex items-center justify-center text-amber-600 dark:text-amber-400 shrink-0',
+      botaoClasse:
+        'px-4 py-2 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-xl shadow-lg shadow-amber-600/20 transition-all cursor-pointer'
+    };
+  }
+
+  if (normalizado === 'ativar' || normalizado === 'sucesso') {
+    return {
+      titulo: 'Confirmar Ativação',
+      subtitulo: 'O acesso ao sistema será restabelecido.',
+      textoBotao: 'Sim, Ativar',
+      iconeClasse: 'fa-solid fa-user-check text-base',
+      iconeBoxClasse:
+        'w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/50 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0',
+      botaoClasse:
+        'px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-lg shadow-emerald-600/20 transition-all cursor-pointer'
+    };
+  }
+
+  return {
+    titulo: 'Confirmar Exclusão',
+    subtitulo: 'Esta ação é irreversível.',
+    textoBotao: 'Sim, Excluir',
+    iconeClasse: 'fa-solid fa-triangle-exclamation text-base',
+    iconeBoxClasse:
+      'w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/50 flex items-center justify-center text-rose-600 dark:text-rose-400 shrink-0',
+    botaoClasse:
+      'px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-lg shadow-rose-600/20 transition-all cursor-pointer'
+  };
+}
+
+function mostrarConfirmacaoCustomizada(mensagem, tipoAcao = 'excluir') {
   return new Promise((resolve) => {
     const modal = document.getElementById('modalConfirmacaoCustom');
     const content = document.getElementById('modalConfirmacaoContent');
     const texto = document.getElementById('modalConfirmacaoTexto');
+    const titulo = document.getElementById('modalConfirmacaoTitulo');
+    const subtitulo = document.getElementById('modalConfirmacaoSubtitulo');
+    const iconeBox = document.getElementById('modalConfirmacaoIconeBox');
+    const icone = document.getElementById('modalConfirmacaoIcone');
     const btnSim = document.getElementById('btnAceitarConfirmacao');
     const btnNao = document.getElementById('btnCancelarConfirmacao');
 
@@ -832,7 +878,18 @@ function mostrarConfirmacaoCustomizada(mensagem) {
       return;
     }
 
+    const config = obterConfigVisualConfirmacao(tipoAcao);
+
+    if (titulo) titulo.textContent = config.titulo;
+    if (subtitulo) subtitulo.textContent = config.subtitulo;
+    if (iconeBox) iconeBox.className = config.iconeBoxClasse;
+    if (icone) icone.className = config.iconeClasse;
+    if (btnSim) {
+      btnSim.textContent = config.textoBotao;
+      btnSim.className = config.botaoClasse;
+    }
     if (texto) texto.textContent = mensagem;
+
     modal.classList.remove('hidden');
 
     setTimeout(() => {
@@ -1003,7 +1060,8 @@ function setupFormExcluirOperador() {
     }
 
     const confirmado = await mostrarConfirmacaoCustomizada(
-      `Tem a certeza de que deseja excluir permanentemente o acesso do funcionário "${nome}" (${email})?`
+      `Tem a certeza de que deseja excluir permanentemente o acesso do funcionário "${nome}" (${email})?`,
+      'excluir'
     );
     if (!confirmado) return;
 

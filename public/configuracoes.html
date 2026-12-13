@@ -604,12 +604,12 @@
   <div id="modalConfirmacaoCustom" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs hidden">
     <div class="bg-white dark:bg-[#121E1A] border border-slate-200 dark:border-[#1C2C26] rounded-2xl p-6 w-full max-w-md shadow-2xl transition-all scale-95 opacity-0 duration-200" id="modalConfirmacaoContent">
       <div class="flex items-center space-x-3 mb-4">
-        <div class="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/50 flex items-center justify-center text-rose-600 dark:text-rose-400 shrink-0">
-          <i class="fa-solid fa-triangle-exclamation text-base"></i>
+        <div id="modalConfirmacaoIconeBox" class="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/50 flex items-center justify-center text-rose-600 dark:text-rose-400 shrink-0">
+          <i id="modalConfirmacaoIcone" class="fa-solid fa-triangle-exclamation text-base"></i>
         </div>
         <div>
-          <h3 class="text-base font-bold text-slate-800 dark:text-slate-100">Confirmar Exclusão</h3>
-          <p class="text-xs text-slate-400">Esta ação é irreversível.</p>
+          <h3 id="modalConfirmacaoTitulo" class="text-base font-bold text-slate-800 dark:text-slate-100">Confirmar Exclusão</h3>
+          <p id="modalConfirmacaoSubtitulo" class="text-xs text-slate-400">Esta ação é irreversível.</p>
         </div>
       </div>
 
@@ -629,7 +629,7 @@
   </div>
 
   <!-- Scripts -->
-  <script src="js/configuracoes.js?v=2.6"></script>
+  <script src="js/configuracoes.js?v=2.7"></script>
   <script src="js/toast.js"></script>
   <script src="js/auth.js"></script>
 </body>
