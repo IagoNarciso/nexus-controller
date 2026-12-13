@@ -7,9 +7,9 @@ let filtroCargoUsuarioAtual = 'todos';
 const CHAVE_CACHE_USUARIOS_LOCAL = 'nexus_usuarios_empresa_cache';
 
 async function fetchSeguraConfig(url, options = {}) {
-  const token = 
-    localStorage.getItem('token') || 
-    localStorage.getItem('access_token') || 
+  const token =
+    localStorage.getItem('token') ||
+    localStorage.getItem('access_token') ||
     localStorage.getItem('nexus_token');
 
   if (!token) {
@@ -142,9 +142,9 @@ function verificarSeEhOperador() {
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
-  const token = 
-    localStorage.getItem('token') || 
-    localStorage.getItem('access_token') || 
+  const token =
+    localStorage.getItem('token') ||
+    localStorage.getItem('access_token') ||
     localStorage.getItem('nexus_token');
 
   if (!token) {
@@ -154,13 +154,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   aplicarControlePermissoes();
   carregarInfoUtilizador();
-  carregarPreferenciasSalvas(); 
+  carregarPreferenciasSalvas();
   await carregarConfiguracoes();
   setupFormConfiguracoes();
   setupFormNovoOperador();
-  setupFormExcluirOperador(); 
-  setupGerarChaveRecuperacao(); 
-  setupCustomDropdown(); 
+  setupFormExcluirOperador();
+  setupGerarChaveRecuperacao();
+  setupCustomDropdown();
   setupCpfMask();
   setupDataNascimentoMask();
   setupModalSuporte();
@@ -501,8 +501,8 @@ function renderizarTabelaUsuariosEmpresa() {
           <div class="flex items-center justify-end space-x-3">
             <button type="button" onclick="alternarStatusUsuario('${u.id}', ${!estaAtivo}, '${nome.replace(/'/g, "\\'")}')"
                class="px-3.5 py-1.5 text-[11px] font-semibold rounded-xl transition-colors cursor-pointer shadow-2xs ${
-                 estaAtivo 
-                   ? 'text-amber-700 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/40' 
+                 estaAtivo
+                   ? 'text-amber-700 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/40'
                    : 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/40'
                }"
                title="${estaAtivo ? 'Desativar acesso' : 'Ativar acesso'}">
@@ -659,14 +659,14 @@ function carregarInfoUtilizador() {
     );
   } catch (e) {}
 
-  const nomeUtilizador = 
-    localStorage.getItem('nexus_user_name') || 
-    userObj.nome || 
+  const nomeUtilizador =
+    localStorage.getItem('nexus_user_name') ||
+    userObj.nome ||
     'Utilizador Nexus';
 
-  const emailUtilizador = 
-    localStorage.getItem('nexus_user_email') || 
-    userObj.email || 
+  const emailUtilizador =
+    localStorage.getItem('nexus_user_email') ||
+    userObj.email ||
     'utilizador@nexus.com';
 
   const cargoUtilizador = obterCargoRealUtilizador();
@@ -703,7 +703,7 @@ function carregarInfoUtilizador() {
   if (cfgUserAvatar) cfgUserAvatar.textContent = iniciais;
   if (cfgProfileName) cfgProfileName.textContent = nomeUtilizador;
   if (cfgProfileEmail) cfgProfileEmail.textContent = emailUtilizador;
-  
+
   if (cfgProfileRole) {
     cfgProfileRole.textContent = cargoUtilizador;
     if (cargoUtilizador === 'Operador') {
@@ -742,7 +742,7 @@ async function carregarConfiguracoes() {
 
       const nomeServidor = data.nome || localStorage.getItem('nexus_user_name') || 'Utilizador Nexus';
       const emailServidor = data.email || localStorage.getItem('nexus_user_email') || 'utilizador@nexus.com';
-      
+
       const rawCargoServidor =
         data.cargo ||
         data.role ||
@@ -834,7 +834,7 @@ function mostrarConfirmacaoCustomizada(mensagem) {
 
     if (texto) texto.textContent = mensagem;
     modal.classList.remove('hidden');
-    
+
     setTimeout(() => {
       content.classList.remove('scale-95', 'opacity-0');
       content.classList.add('scale-100', 'opacity-100');
@@ -1041,6 +1041,26 @@ function setupFormExcluirOperador() {
   });
 }
 
+function obterEmailDestinatarioChave() {
+  const idsCandidatos = [
+    'emailDestinatarioRecuperacao',
+    'emailRecuperacao',
+    'inputEmailRecuperacao',
+    'excluirOpEmail',
+    'novoOpEmail'
+  ];
+
+  for (const id of idsCandidatos) {
+    const el = document.getElementById(id);
+    if (el && typeof el.value === 'string' && el.value.trim()) {
+      return el.value.trim();
+    }
+  }
+
+  const digitado = window.prompt('Informe o e-mail do destinatário para vincular a chave de recuperação:');
+  return digitado ? digitado.trim() : '';
+}
+
 function setupGerarChaveRecuperacao() {
   const btnGerarChave = document.getElementById('btnGerarChaveRecuperacao');
   if (!btnGerarChave) return;
@@ -1048,8 +1068,18 @@ function setupGerarChaveRecuperacao() {
   btnGerarChave.addEventListener('click', async (e) => {
     e.preventDefault();
     if (verificarSeEhOperador()) return;
+
+    const emailDestinatario = obterEmailDestinatarioChave();
+    if (!emailDestinatario) {
+      mostrarNotificacaoToast('Informe o e-mail do destinatário para vincular a chave de recuperação.', 'erro');
+      return;
+    }
+
     try {
-      const res = await fetchSeguraConfig('/api/auth/gerar-chave-recuperacao', { method: 'POST' });
+      const res = await fetchSeguraConfig('/api/auth/gerar-chave-recuperacao', {
+        method: 'POST',
+        body: JSON.stringify({ emailDestinatario })
+      });
       if (!res) return;
 
       const data = await res.json();
@@ -1059,7 +1089,7 @@ function setupGerarChaveRecuperacao() {
           displayChave.textContent = data.codigo;
           displayChave.classList.remove('hidden');
         }
-        mostrarNotificacaoToast(`Chave gerada: ${data.codigo}`, 'sucesso');
+        mostrarNotificacaoToast(`Chave gerada para ${data.destinatario || emailDestinatario}: ${data.codigo}`, 'sucesso');
       } else {
         mostrarNotificacaoToast(data.error || 'Erro ao gerar chave de recuperação.', 'erro');
       }
