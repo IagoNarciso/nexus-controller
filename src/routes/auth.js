@@ -3,16 +3,23 @@ const express = require('express');
 const router = express.Router();
 const { supabase, supabaseAdmin } = require('../config/supabase');
 const autenticarToken = require('../middlewares/auth');
+const { limiterLogin, limiterRecuperacao } = require('../middlewares/rateLimiter');
 const barramentoCache = require('../helpers/barramentoCache');
 
 const cachePerfil = new Map();
 const TETO_CACHE_PERFIL_MS = 60 * 1000;
 
 const COLUNAS_USUARIO_PUBLICAS = 'id, nome, email, cargo, empresa, empresa_id, cnpj, regiao, ativo, data_cadastro';
+const COLUNAS_EQUIPE_BASICA = 'id, nome, email, cargo, empresa, empresa_id, regiao, data_cadastro, ativo';
+const COLUNAS_EQUIPE_ADMIN = 'id, nome, email, cargo, cpf, data_nascimento, empresa, empresa_id, regiao, data_cadastro, ativo';
+
 const PEPPER_CONVITE = process.env.INVITE_SECRET_PEPPER || process.env.SUPABASE_SERVICE_ROLE_KEY || 'nexus-convite-pepper';
 
 const MATRIZ_ACOES = {
+  'equipe:ler': new Set(['administrador', 'admin', 'operador', 'operator']),
+  'equipe:dados_sensiveis': new Set(['administrador', 'admin']),
   'equipe:cadastrar': new Set(['administrador', 'admin']),
+  'equipe:status': new Set(['administrador', 'admin']),
   'equipe:excluir': new Set(['administrador', 'admin']),
   'recuperacao:gerar': new Set(['administrador', 'admin']),
 };
@@ -23,6 +30,11 @@ function normalizarEmail(email) {
 
 function normalizarCargo(cargoBruto) {
   return String(cargoBruto || '').toLowerCase().trim();
+}
+
+function isAdministrador(cargoBruto) {
+  const c = normalizarCargo(cargoBruto);
+  return c === 'administrador' || c === 'admin';
 }
 
 function formatarCargo(cargoBruto) {
@@ -150,6 +162,7 @@ async function obterSolicitanteAutorizado(req, acao) {
     solicitante: {
       ...solicitante,
       cargoEfetivo,
+      admin: isAdministrador(cargoEfetivo),
     },
   };
 }
@@ -172,6 +185,30 @@ function mesmaEmpresa(origem, alvo) {
     return String(empOrigem).trim().toLowerCase() === String(empAlvo).trim().toLowerCase();
   }
   return false;
+}
+
+function sanitizarMembroEquipe(membro, incluirDadosSensiveis) {
+  const base = {
+    id: membro.id,
+    nome: membro.nome,
+    email: membro.email,
+    cargo: formatarCargo(membro.cargo),
+    empresa: membro.empresa,
+    empresa_id: membro.empresa_id || null,
+    regiao: membro.regiao || '',
+    data_cadastro: membro.data_cadastro,
+    ativo: membro.ativo !== false,
+  };
+
+  if (incluirDadosSensiveis) {
+    return {
+      ...base,
+      cpf: membro.cpf || null,
+      data_nascimento: membro.data_nascimento || null,
+    };
+  }
+
+  return base;
 }
 
 async function localizarConviteValido({ codigo, tiposPermitidos, destinatarioEmail = null }) {
@@ -309,7 +346,7 @@ async function buscarUsuarioAuthPorEmail(email) {
   return null;
 }
 
-router.post('/login', async (req, res) => {
+router.post('/login', limiterLogin, async (req, res) => {
   const { email, password, senha } = req.body;
   const userPassword = password || senha;
 
@@ -490,7 +527,7 @@ router.post('/register', async (req, res) => {
   }
 });
 
-router.post('/recuperar-senha-direta', async (req, res) => {
+router.post('/recuperar-senha-direta', limiterRecuperacao, async (req, res) => {
   const { email, novaSenha, codigoConvite } = req.body;
 
   if (!email || !novaSenha || !codigoConvite) {
@@ -576,6 +613,12 @@ router.post('/gerar-chave-recuperacao', autenticarToken, async (req, res) => {
   try {
     const authCheck = await obterSolicitanteAutorizado(req, 'recuperacao:gerar');
     if (authCheck.erroStatus) {
+      console.warn('[RBAC] Bloqueio em /gerar-chave-recuperacao:', {
+        status: authCheck.erroStatus,
+        motivo: authCheck.erroMsg,
+        userId: req.user?.id || null,
+        cargoToken: req.user?.cargo || null,
+      });
       return res.status(authCheck.erroStatus).json({ error: authCheck.erroMsg });
     }
     const admin = authCheck.solicitante;
@@ -697,6 +740,92 @@ router.get('/perfil', autenticarToken, async (req, res) => {
   }
 });
 
+async function listarEquipeDaEmpresa(req, res) {
+  try {
+    const authCheck = await obterSolicitanteAutorizado(req, 'equipe:ler');
+    if (authCheck.erroStatus) {
+      return res.status(authCheck.erroStatus).json({ error: authCheck.erroMsg });
+    }
+    const solicitante = authCheck.solicitante;
+    const incluirDadosSensiveis = possuiPermissaoAcao('equipe:dados_sensiveis', solicitante.cargoEfetivo);
+
+    const colunas = incluirDadosSensiveis ? COLUNAS_EQUIPE_ADMIN : COLUNAS_EQUIPE_BASICA;
+    const queryEquipe = aplicarEscopoEmpresa(
+      supabaseAdmin.from('usuarios').select(colunas),
+      solicitante
+    );
+
+    const { data: equipe, error: erroEquipe } = await queryEquipe.order('nome', { ascending: true });
+
+    if (erroEquipe) {
+      return res.status(400).json({ error: erroEquipe.message });
+    }
+
+    const equipeSanitizada = (equipe || []).map((membro) =>
+      sanitizarMembroEquipe(membro, incluirDadosSensiveis)
+    );
+
+    return res.status(200).json(equipeSanitizada);
+  } catch (err) {
+    console.error('Erro interno ao listar equipa:', err);
+    return res.status(500).json({ error: 'Erro interno no servidor.' });
+  }
+}
+
+router.get('/equipe', autenticarToken, listarEquipeDaEmpresa);
+router.get('/', autenticarToken, listarEquipeDaEmpresa);
+
+router.patch('/status/:id', autenticarToken, async (req, res) => {
+  const { id } = req.params;
+  const { ativo } = req.body;
+
+  try {
+    const authCheck = await obterSolicitanteAutorizado(req, 'equipe:status');
+    if (authCheck.erroStatus) {
+      return res.status(authCheck.erroStatus).json({ error: authCheck.erroMsg });
+    }
+    const adminLogado = authCheck.solicitante;
+
+    const queryFunc = aplicarEscopoEmpresa(
+      supabaseAdmin.from('usuarios').select('id, empresa, empresa_id, email').eq('id', id),
+      adminLogado
+    );
+
+    const { data: funcionario, error: erroBusca } = await queryFunc.maybeSingle();
+
+    if (erroBusca || !funcionario) {
+      return res.status(404).json({ error: 'Funcionário não encontrado na sua empresa.' });
+    }
+
+    if (normalizarEmail(funcionario.email) === normalizarEmail(adminLogado.email)) {
+      return res.status(400).json({ error: 'Não é permitido desativar a sua própria conta ativa.' });
+    }
+
+    const queryUpdate = aplicarEscopoEmpresa(
+      supabaseAdmin.from('usuarios').update({ ativo: Boolean(ativo) }).eq('id', id),
+      adminLogado
+    );
+
+    const { error: erroUpdate } = await queryUpdate;
+
+    if (erroUpdate) {
+      return res.status(400).json({ error: erroUpdate.message });
+    }
+
+    await invalidarCachesEmTodasInstancias({
+      id: funcionario.id,
+      email: funcionario.email,
+    });
+
+    return res.status(200).json({
+      message: `Funcionário ${ativo ? 'ativado' : 'desativado'} com sucesso!`,
+    });
+  } catch (err) {
+    console.error('Erro ao alterar status:', err);
+    return res.status(500).json({ error: 'Erro interno no servidor.' });
+  }
+});
+
 router.post('/cadastrar', autenticarToken, async (req, res) => {
   const { nome, regiao, cpf, data_nascimento, email, cargo, senha } = req.body;
 
@@ -719,7 +848,6 @@ router.post('/cadastrar', autenticarToken, async (req, res) => {
     }
     const admin = authCheck.solicitante;
 
-    // Empresa, empresa_id e CNPJ sempre derivados da sessão autorizada do administrador
     const emailLimpo = normalizarEmail(email);
     const empresaVinculada = admin.empresa;
     const empresaIdVinculado = admin.empresa_id || null;
@@ -870,7 +998,9 @@ router.delete('/excluir', autenticarToken, async (req, res) => {
       return res.status(400).json({ error: erroExclusao.message });
     }
 
-    await supabaseAdmin.auth.admin.deleteUser(funcionario.id);
+    await supabaseAdmin.auth.admin.deleteUser(funcionario.id).catch((authErr) => {
+      console.warn('Falha ao remover usuário do Auth após exclusão na tabela usuarios:', authErr?.message || authErr);
+    });
 
     return res.status(200).json({ message: 'Funcionário excluído com sucesso! Todo o histórico de movimentações e produtos foi preservado.' });
   } catch (err) {
