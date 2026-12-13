@@ -1,5 +1,6 @@
 let isRedirectingDashboard = false;
 let dashboardRefreshInterval = null;
+let graficoCategoriaInstance = null;
 
 function criarElemento(tag, className = '', textContent = null) {
   const el = document.createElement(tag);
@@ -437,6 +438,55 @@ function exibirEstadoCarregamentoDashboard() {
   if (txtBaixo) txtBaixo.replaceChildren(criarElemento('i', 'fa-solid fa-circle-notch fa-spin text-xs text-slate-400'));
 }
 
+function renderizarGraficoCategoria(dadosCategorias) {
+  const canvas =
+    document.getElementById('graficoCategorias') ||
+    document.getElementById('graficoCategoria') ||
+    document.getElementById('chartCategorias');
+
+  if (!canvas || typeof Chart === 'undefined') return;
+
+  const lista = Array.isArray(dadosCategorias?.percentuais)
+    ? dadosCategorias.percentuais
+    : Array.isArray(dadosCategorias)
+      ? dadosCategorias
+      : [];
+
+  const labels = lista.length > 0 ? lista.map((c) => c.nome || 'Geral') : ['Sem dados'];
+  const valores = lista.length > 0 ? lista.map((c) => Number(c.percentual ?? c.total ?? 0)) : [100];
+  const cores = ['#0F392B', '#10B981', '#F59E0B', '#6366F1', '#EC4899', '#64748B'];
+
+  if (graficoCategoriaInstance) {
+    graficoCategoriaInstance.destroy();
+    graficoCategoriaInstance = null;
+  }
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  graficoCategoriaInstance = new Chart(ctx, {
+    type: 'doughnut',
+    data: {
+      labels,
+      datasets: [
+        {
+          data: valores,
+          backgroundColor: lista.length > 0 ? cores.slice(0, labels.length) : ['#CBD5E1'],
+          borderWidth: 0
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: '70%',
+      plugins: {
+        legend: { display: false }
+      }
+    }
+  });
+}
+
 // Função unificada para buscar e atualizar as estatísticas do painel via API
 async function carregarDadosDashboard(mesSelecionado = '', periodoGrafico = '7', silencioso = false) {
   if (isRedirectingDashboard) return;
@@ -499,8 +549,13 @@ async function carregarDadosDashboard(mesSelecionado = '', periodoGrafico = '7',
 
     window.dadosMovimentacaoGlobal = data.movimentacao || {};
 
-    renderizarGraficoMovimentacao(window.dadosMovimentacaoGlobal, periodoGrafico);
-    renderizarGraficoCategoria(data.categorias || null);
+    if (typeof renderizarGraficoMovimentacao === 'function') {
+      renderizarGraficoMovimentacao(window.dadosMovimentacaoGlobal, periodoGrafico);
+    }
+
+    if (typeof renderizarGraficoCategoria === 'function') {
+      renderizarGraficoCategoria(data.categorias || null);
+    }
 
     if (elVendasMes) {
       elVendasMes.textContent = Number(data.totalVendasMes || 0).toLocaleString('pt-BR', {
@@ -594,7 +649,6 @@ async function carregarDadosDashboard(mesSelecionado = '', periodoGrafico = '7',
       dotStatus.className = 'w-2 h-2 rounded-full bg-emerald-500 animate-pulse';
     }
 
-    // Categorias percentuais via DOM (sem innerHTML)
     if (containerPercentuais && data.categorias && data.categorias.percentuais) {
       if (data.categorias.percentuais.length === 0) {
         containerPercentuais.replaceChildren(
@@ -659,7 +713,6 @@ async function carregarDadosDashboard(mesSelecionado = '', periodoGrafico = '7',
       }
     }
 
-    // Ranking de produtos mais caros via DOM (sem innerHTML)
     if (listaMaisCaros) {
       if (!data.maisCaros || data.maisCaros.length === 0) {
         listaMaisCaros.replaceChildren(
@@ -693,7 +746,6 @@ async function carregarDadosDashboard(mesSelecionado = '', periodoGrafico = '7',
       }
     }
 
-    // Ranking de produtos mais vendidos via DOM (sem innerHTML)
     if (listaMaisVendidos) {
       if (
         !data.maisVendidos ||
