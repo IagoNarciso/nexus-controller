@@ -224,7 +224,7 @@ function alternarAbaConfig(aba) {
     if (sideLinkUsuarios) sideLinkUsuarios.className = classeAtivaSide;
     if (sideLinkPerfil) sideLinkPerfil.className = classeInativaSide;
 
-    if (subtituloBanner) subtituloBanner.textContent = 'CONTROLE DE ACESSOS E EQUIPA';
+    if (subtituloBanner) subtituloBanner.textContent = 'CONTROLE DE ACESSOS E EQUIPES';
     if (tituloBanner) tituloBanner.textContent = 'Usuários';
     badgeBanner?.classList.remove('hidden');
     if (btnNovoUsuario) {
