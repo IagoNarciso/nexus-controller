@@ -72,7 +72,7 @@ let fornecedoresCache = [];
 let statusFiltroAtivo = 'todos';
 let produtoParaExcluirId = null;
 
-function ehOperadorAtual() {
+function obterCargoAtual() {
   let userObj = {};
   try {
     userObj = JSON.parse(
@@ -83,15 +83,25 @@ function ehOperadorAtual() {
     );
   } catch (e) {}
 
-  const rawRole =
+  return String(
     localStorage.getItem('nexus_user_role') ||
-    localStorage.getItem('nexus_user_nivel') ||
-    userObj.role ||
-    userObj.cargo ||
-    'Administrador';
+      localStorage.getItem('nexus_user_nivel') ||
+      userObj.cargo ||
+      userObj.role ||
+      'Administrador'
+  )
+    .toLowerCase()
+    .trim();
+}
 
-  const roleLower = String(rawRole).toLowerCase().trim();
-  return roleLower === 'operador' || roleLower === 'operator';
+function ehOperadorAtual() {
+  const cargo = obterCargoAtual();
+  return cargo === 'operador' || cargo === 'operator';
+}
+
+function podeAlterarAtivoOuExcluir() {
+  const cargo = obterCargoAtual();
+  return cargo === 'administrador' || cargo === 'admin';
 }
 
 // Aplicação instantânea do cache de pendências ao carregar o script
@@ -656,12 +666,14 @@ async function alternarStatusProduto(id, novoAtivo) {
   isAlternandoStatus = true;
 
   try {
-    const res = await fetchSeguraProdutos(`/api/produtos/${encodeURIComponent(id)}`, {
+    const res = await fetchSeguraProdutos(`/api/produtos/${encodeURIComponent(id)}/ativo`, {
       method: 'PATCH',
       body: JSON.stringify({ ativo: Boolean(novoAtivo) })
     });
 
     if (!res) return;
+
+    const data = await res.json().catch(() => ({}));
 
     if (res.ok) {
       mostrarNotificacaoToast(
@@ -670,8 +682,10 @@ async function alternarStatusProduto(id, novoAtivo) {
       );
       await carregarProdutos();
     } else {
-      const data = await res.json().catch(() => ({}));
-      mostrarNotificacaoToast(data.error || 'Não foi possível alterar o status do produto.', 'erro');
+      mostrarNotificacaoToast(
+        data.error || 'Não foi possível alterar o status do produto.',
+        'erro'
+      );
     }
   } catch (err) {
     mostrarNotificacaoToast('Erro de comunicação ao alterar o status.', 'erro');
@@ -1308,6 +1322,7 @@ function renderizarTabela(lista) {
   if (!tbody) return;
 
   const totalColunas = obterNumColunasTabela(tbody);
+  const podeGerirStatusEExcluir = podeAlterarAtivoOuExcluir();
 
   if (!lista || lista.length === 0) {
     const tr = criarElementoProd('tr');
@@ -1415,7 +1430,7 @@ function renderizarTabela(lista) {
       criarElementoProd('span', `px-2.5 py-1 rounded-full text-[11px] font-semibold ${statusClass}`, statusLabel)
     );
 
-    // Coluna 7: Ações (Editar, Alternar Status e Excluir)
+    // Coluna 7: Ações (Editar liberado; Alternar Status e Excluir apenas para administrador)
     const tdAcoes = criarElementoProd('td', 'py-3.5 px-6 text-right space-x-1 whitespace-nowrap');
 
     tdAcoes.appendChild(
@@ -1427,25 +1442,27 @@ function renderizarTabela(lista) {
       )
     );
 
-    tdAcoes.appendChild(
-      criarBotaoIconeAcao(
-        ativo ? 'Desativar produto' : 'Ativar produto',
-        ativo
-          ? 'text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30'
-          : 'text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30',
-        ativo ? 'fa-solid fa-toggle-on text-sm' : 'fa-solid fa-toggle-off text-sm',
-        () => alternarStatusProduto(p.id, !ativo)
-      )
-    );
+    if (podeGerirStatusEExcluir) {
+      tdAcoes.appendChild(
+        criarBotaoIconeAcao(
+          ativo ? 'Desativar produto' : 'Ativar produto',
+          ativo
+            ? 'text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30'
+            : 'text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30',
+          ativo ? 'fa-solid fa-toggle-on text-sm' : 'fa-solid fa-toggle-off text-sm',
+          () => alternarStatusProduto(p.id, !ativo)
+        )
+      );
 
-    const btnExcluir = criarBotaoIconeAcao(
-      'Excluir produto',
-      'text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40',
-      'fa-regular fa-trash-can text-xs',
-      () => confirmarExclusaoProduto(p.id, nomeLiteral)
-    );
-    btnExcluir.dataset.produtoId = String(p.id);
-    tdAcoes.appendChild(btnExcluir);
+      const btnExcluir = criarBotaoIconeAcao(
+        'Excluir produto',
+        'text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40',
+        'fa-regular fa-trash-can text-xs',
+        () => confirmarExclusaoProduto(p.id, nomeLiteral)
+      );
+      btnExcluir.dataset.produtoId = String(p.id);
+      tdAcoes.appendChild(btnExcluir);
+    }
 
     tr.append(tdProd, tdCat, tdEst, tdCusto, tdPreco, tdStatus, tdAcoes);
     frag.appendChild(tr);
@@ -1466,6 +1483,8 @@ async function executarExclusaoProduto(idAlvo) {
     });
     if (!res) return;
 
+    const data = await res.json().catch(() => ({}));
+
     if (res.ok) {
       mostrarNotificacaoToast('Produto excluído com sucesso!', 'sucesso');
       await carregarProdutos();
@@ -1473,7 +1492,6 @@ async function executarExclusaoProduto(idAlvo) {
         await carregarProdutosPendentes();
       }
     } else {
-      const data = await res.json().catch(() => ({}));
       mostrarNotificacaoToast(data.error || 'Erro ao excluir o produto.', 'erro');
     }
   } catch (err) {
