@@ -1,5 +1,5 @@
 const { supabase, supabaseAdmin } = require('../config/supabase');
-const barramentoCache = require('../services/barramentoCache');
+const barramentoCache = require('../helpers/barramentoCache');
 
 const dbClient = supabaseAdmin || supabase;
 
@@ -96,7 +96,7 @@ function calcularExpiracaoCacheMs(user, token) {
 async function buscarVinculoAtivo(userId, emailConfirmado) {
   let { data: usuarioDb, error } = await dbClient
     .from('usuarios')
-    .select('id, nome, email, empresa, cargo, cnpj, regiao, ativo')
+    .select('id, nome, email, empresa, empresa_id, cargo, cnpj, regiao, ativo')
     .eq('id', userId)
     .maybeSingle();
 
@@ -107,7 +107,7 @@ async function buscarVinculoAtivo(userId, emailConfirmado) {
   if (!usuarioDb && emailConfirmado) {
     const resEmail = await dbClient
       .from('usuarios')
-      .select('id, nome, email, empresa, cargo, cnpj, regiao, ativo')
+      .select('id, nome, email, empresa, empresa_id, cargo, cnpj, regiao, ativo')
       .ilike('email', String(emailConfirmado).trim())
       .maybeSingle();
 
@@ -139,6 +139,7 @@ async function buscarVinculoAtivo(userId, emailConfirmado) {
       nome: usuarioDb.nome,
       email: usuarioDb.email || emailConfirmado || null,
       empresa: usuarioDb.empresa,
+      empresa_id: usuarioDb.empresa_id || null,
       cargo: usuarioDb.cargo,
       cnpj: usuarioDb.cnpj || '',
       regiao: usuarioDb.regiao || '',
@@ -146,6 +147,7 @@ async function buscarVinculoAtivo(userId, emailConfirmado) {
       user_metadata: {
         nome: usuarioDb.nome,
         empresa: usuarioDb.empresa,
+        empresa_id: usuarioDb.empresa_id || null,
         cargo: usuarioDb.cargo,
         cnpj: usuarioDb.cnpj || '',
         regiao: usuarioDb.regiao || '',
