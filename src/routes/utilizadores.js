@@ -1,13 +1,60 @@
 const express = require('express');
 const router = express.Router();
-const { supabase, supabaseAdmin } = require('../config/supabase'); 
+const { supabase, supabaseAdmin } = require('../config/supabase');
 const autenticarToken = require('../middlewares/auth');
+const barramentoCache = require('../helpers/barramentoCache');
 
-// Cache em memória para os dados do perfil do utilizador (válido por 5 minutos)
 const cachePerfil = new Map();
-const TEMPO_CACHE_MS = 5 * 60 * 1000;
+const TETO_CACHE_PERFIL_MS = 60 * 1000;
 
-// Função auxiliar para validar requisitos de segurança da senha
+function limparCachePerfilLocal(identificador) {
+  if (!identificador) {
+    cachePerfil.clear();
+    return;
+  }
+
+  const idAlvo = typeof identificador === 'object' ? identificador.id : identificador;
+  const emailAlvo =
+    typeof identificador === 'object' && identificador.email
+      ? String(identificador.email).toLowerCase().trim()
+      : typeof identificador === 'string' && identificador.includes('@')
+        ? identificador.toLowerCase().trim()
+        : null;
+
+  if (idAlvo) {
+    cachePerfil.delete(idAlvo);
+  }
+
+  for (const [chave, valor] of cachePerfil.entries()) {
+    const emailItem = valor?.dados?.email ? String(valor.dados.email).toLowerCase().trim() : null;
+    if ((idAlvo && (chave === idAlvo || valor?.dados?.id === idAlvo)) || (emailAlvo && emailItem === emailAlvo)) {
+      cachePerfil.delete(chave);
+    }
+  }
+}
+
+if (barramentoCache?.assinar) {
+  barramentoCache.assinar((payload) => {
+    limparCachePerfilLocal(payload);
+  });
+}
+
+async function invalidarCachesEmTodasInstancias({ id = null, email = null } = {}) {
+  limparCachePerfilLocal({ id, email });
+  await autenticarToken.limparCache({ id, email }, { propagar: true });
+}
+
+function calcularExpPerfilMs(req) {
+  const agora = Date.now();
+  const expSec = req.user?.exp;
+  if (typeof expSec === 'number' && Number.isFinite(expSec)) {
+    const expMs = expSec * 1000;
+    if (expMs <= agora) return 0;
+    return Math.min(expMs - agora, TETO_CACHE_PERFIL_MS);
+  }
+  return 0;
+}
+
 function validarRequisitosSenha(senha) {
   const temTamanho = senha.length >= 6;
   const temMaiuscula = /[A-Z]/.test(senha);
@@ -16,15 +63,13 @@ function validarRequisitosSenha(senha) {
   return temTamanho && temMaiuscula && temNumero && temEspecial;
 }
 
-// Função auxiliar para normalizar o cargo do utilizador
 function formatarCargo(cargoBruto) {
   const cargoLower = String(cargoBruto || '').toLowerCase().trim();
   if (cargoLower === 'operador' || cargoLower === 'operator') return 'Operador';
   if (cargoLower === 'admin' || cargoLower === 'administrador') return 'Administrador';
-  return cargoBruto ? String(cargoBruto).charAt(0).toUpperCase() + String(cargoBruto).slice(1) : 'Administrador';
+  return cargoBruto ? String(cargoBruto).charAt(0).toUpperCase() + String(cargoBruto).slice(1) : null;
 }
 
-// Rota de Login Flexível e Blindada
 router.post('/login', async (req, res) => {
   const { email, password, senha } = req.body;
   const userPassword = password || senha;
@@ -34,9 +79,9 @@ router.post('/login', async (req, res) => {
   }
 
   try {
-    const { data, error } = await supabase.auth.signInWithPassword({ 
-      email: email.trim(), 
-      password: userPassword 
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password: userPassword,
     });
 
     if (error) {
@@ -44,10 +89,9 @@ router.post('/login', async (req, res) => {
     }
 
     if (data.user?.id) {
-      cachePerfil.delete(data.user.id);
+      await invalidarCachesEmTodasInstancias({ id: data.user.id, email: data.user.email });
     }
 
-    // Busca o cargo detalhado na tabela de utilizadores para sincronização imediata
     const { data: userData } = await supabaseAdmin
       .from('usuarios')
       .select('cargo, empresa, regiao, ativo')
@@ -55,7 +99,9 @@ router.post('/login', async (req, res) => {
       .maybeSingle();
 
     if (userData && userData.ativo === false) {
-      return res.status(403).json({ error: 'O acesso desta conta encontra-se desativado. Contacte o administrador.' });
+      return res.status(403).json({
+        error: 'O acesso desta conta encontra-se desativado. Contacte o administrador.',
+      });
     }
 
     const cargoFormatado = formatarCargo(userData?.cargo || data.user?.user_metadata?.cargo);
@@ -66,7 +112,7 @@ router.post('/login', async (req, res) => {
       user: data.user,
       nome: nomeUsuario,
       cargo: cargoFormatado,
-      empresa: userData?.empresa || data.user?.user_metadata?.empresa || 'Nexus Controller'
+      empresa: userData?.empresa || data.user?.user_metadata?.empresa || null,
     });
   } catch (err) {
     console.error('Erro interno no servidor ao fazer login:', err);
@@ -74,7 +120,6 @@ router.post('/login', async (req, res) => {
   }
 });
 
-// Rota de Registo de Administrador com Convite Corporativo
 router.post('/register', async (req, res) => {
   const { nome, empresa, cnpj, regiao, email, password, senha, codigoConvite } = req.body;
   const userPassword = password || senha;
@@ -84,8 +129,8 @@ router.post('/register', async (req, res) => {
   }
 
   if (!validarRequisitosSenha(userPassword)) {
-    return res.status(400).json({ 
-      error: 'A senha deve conter no mínimo 6 caracteres, 1 letra maiúscula, 1 número e 1 caractere especial.' 
+    return res.status(400).json({
+      error: 'A senha deve conter no mínimo 6 caracteres, 1 letra maiúscula, 1 número e 1 caractere especial.',
     });
   }
 
@@ -126,8 +171,8 @@ router.post('/register', async (req, res) => {
         empresa: empresa || conviteData.empresa_nome,
         cnpj: cnpj,
         regiao: regiao || 'Nacional / PR',
-        cargo: 'Administrador'
-      }
+        cargo: 'Administrador',
+      },
     });
 
     if (authError) {
@@ -146,7 +191,7 @@ router.post('/register', async (req, res) => {
       cargo: 'Administrador',
       senha: userPassword,
       data_cadastro: new Date().toISOString(),
-      ativo: true
+      ativo: true,
     };
 
     const { error: dbError } = await supabaseAdmin
@@ -164,7 +209,7 @@ router.post('/register', async (req, res) => {
 
     return res.status(201).json({
       message: 'Conta criada com sucesso!',
-      user: authData.user
+      user: authData.user,
     });
   } catch (err) {
     console.error('Erro interno no registro:', err);
@@ -172,7 +217,6 @@ router.post('/register', async (req, res) => {
   }
 });
 
-// Rota de Redefinição Direta de Senha
 router.post('/recuperar-senha-direta', async (req, res) => {
   const { email, novaSenha, codigoConvite } = req.body;
 
@@ -181,8 +225,8 @@ router.post('/recuperar-senha-direta', async (req, res) => {
   }
 
   if (!validarRequisitosSenha(novaSenha)) {
-    return res.status(400).json({ 
-      error: 'A nova senha deve conter no mínimo 6 caracteres, 1 letra maiúscula, 1 número e 1 caractere especial.' 
+    return res.status(400).json({
+      error: 'A nova senha deve conter no mínimo 6 caracteres, 1 letra maiúscula, 1 número e 1 caractere especial.',
     });
   }
 
@@ -206,19 +250,24 @@ router.post('/recuperar-senha-direta', async (req, res) => {
     const { data: usuariosList, error: listError } = await supabaseAdmin.auth.admin.listUsers();
     if (listError) throw listError;
 
-    const utilizadorAuth = usuariosList?.users?.find(u => u.email.toLowerCase() === email.trim().toLowerCase());
+    const utilizadorAuth = usuariosList?.users?.find(
+      (u) => u.email.toLowerCase() === email.trim().toLowerCase()
+    );
 
     if (!utilizadorAuth) {
       return res.status(404).json({ error: 'E-mail corporativo não encontrado no sistema.' });
     }
 
     const { error: updateError } = await supabaseAdmin.auth.admin.updateUserById(utilizadorAuth.id, {
-      password: novaSenha
+      password: novaSenha,
     });
 
     if (updateError) throw updateError;
 
-    cachePerfil.delete(utilizadorAuth.id);
+    await invalidarCachesEmTodasInstancias({
+      id: utilizadorAuth.id,
+      email: utilizadorAuth.email,
+    });
 
     await supabaseAdmin
       .from('usuarios')
@@ -237,7 +286,6 @@ router.post('/recuperar-senha-direta', async (req, res) => {
   }
 });
 
-// Rota para o Administrador gerar uma nova Chave de Recuperação
 router.post('/gerar-chave-recuperacao', autenticarToken, async (req, res) => {
   const adminId = req.user?.id || req.user?.sub || req.user?.userId;
 
@@ -248,8 +296,8 @@ router.post('/gerar-chave-recuperacao', autenticarToken, async (req, res) => {
       .eq('id', adminId)
       .maybeSingle();
 
-    if (erroAdmin || !admin) {
-      return res.status(401).json({ error: 'Sessão de administrador inválida.' });
+    if (erroAdmin || !admin || admin.ativo === false) {
+      return res.status(403).json({ error: 'Sessão de administrador inválida ou inativa.' });
     }
 
     const cargoAdmin = (admin.cargo || admin.role || '').toLowerCase();
@@ -270,17 +318,17 @@ router.post('/gerar-chave-recuperacao', autenticarToken, async (req, res) => {
           tipo: 'recuperacao',
           ativo: true,
           expires_at: dataExpiracao,
-          created_at: new Date().toISOString()
-        }
+          created_at: new Date().toISOString(),
+        },
       ])
       .select()
       .single();
 
     if (insertError) throw insertError;
 
-    return res.status(201).json({ 
-      message: 'Chave de recuperação gerada com sucesso!', 
-      codigo: data.codigo 
+    return res.status(201).json({
+      message: 'Chave de recuperação gerada com sucesso!',
+      codigo: data.codigo,
     });
   } catch (err) {
     console.error('Erro ao gerar chave de recuperação:', err);
@@ -288,7 +336,6 @@ router.post('/gerar-chave-recuperacao', autenticarToken, async (req, res) => {
   }
 });
 
-// Rota Otimizada com Cache em Memória para buscar o perfil do utilizador logado
 router.get('/perfil', autenticarToken, async (req, res) => {
   try {
     const usuarioId = req.user?.id || req.user?.sub || req.user?.userId;
@@ -297,7 +344,7 @@ router.get('/perfil', autenticarToken, async (req, res) => {
 
     if (chaveCache && cachePerfil.has(chaveCache)) {
       const itemCache = cachePerfil.get(chaveCache);
-      if (Date.now() - itemCache.timestamp < TEMPO_CACHE_MS) {
+      if (itemCache.expiresAt && Date.now() < itemCache.expiresAt && itemCache.dados?.ativo === true) {
         return res.json(itemCache.dados);
       }
       cachePerfil.delete(chaveCache);
@@ -310,50 +357,65 @@ router.get('/perfil', autenticarToken, async (req, res) => {
     } else if (usuarioEmail) {
       query = query.eq('email', usuarioEmail);
     } else {
-      return res.status(400).json({ error: 'Nenhum identificador válido encontrado no token.' });
+      return res.status(401).json({ error: 'Nenhum identificador válido encontrado no token.' });
     }
 
     const { data: usuario, error } = await query.maybeSingle();
 
-    if (error || !usuario) {
-      return res.status(404).json({ error: 'Utilizador não encontrado na base de dados.' });
+    if (error) {
+      return res.status(503).json({ error: 'Falha temporária ao consultar o perfil.' });
+    }
+
+    if (!usuario) {
+      return res.status(403).json({ error: 'Utilizador sem vínculo ativo no sistema.' });
+    }
+
+    if (usuario.ativo === false) {
+      return res.status(403).json({ error: 'O acesso desta conta encontra-se desativado.' });
     }
 
     const perfilFormatado = {
       id: usuario.id,
-      nome: usuario.nome || 'Utilizador Nexus',
+      nome: usuario.nome,
       email: usuario.email,
       cargo: formatarCargo(usuario.cargo || usuario.role),
-      empresa: usuario.empresa || 'Nexus Controller',
-      cnpj: usuario.cnpj || '12.345.678/0001-99',
-      regiao: usuario.regiao || 'Nacional / PR',
+      empresa: usuario.empresa,
+      cnpj: usuario.cnpj || '',
+      regiao: usuario.regiao || '',
       data_cadastro: usuario.data_cadastro || usuario.created_at,
-      ativo: usuario.ativo !== false
+      ativo: true,
     };
 
-    if (chaveCache) {
-      cachePerfil.set(chaveCache, { dados: perfilFormatado, timestamp: Date.now() });
+    const ttlMs = calcularExpPerfilMs(req);
+    if (chaveCache && ttlMs > 0) {
+      cachePerfil.set(chaveCache, {
+        dados: perfilFormatado,
+        expiresAt: Date.now() + ttlMs,
+      });
     }
 
     return res.json(perfilFormatado);
   } catch (err) {
     console.error('Erro interno ao buscar perfil:', err);
-    return res.status(500).json({ error: 'Erro interno no servidor.' });
+    return res.status(503).json({ error: 'Erro temporário ao buscar perfil.' });
   }
 });
 
-// Rota para listar equipa com isolamento Multi-Tenant
 async function listarEquipeDaEmpresa(req, res) {
   try {
     const usuarioId = req.user?.id || req.user?.sub;
-    const { data: adminLogado } = await supabaseAdmin
+    const { data: adminLogado, error: erroAdmin } = await supabaseAdmin
       .from('usuarios')
-      .select('empresa')
+      .select('empresa, ativo')
       .eq('id', usuarioId)
       .maybeSingle();
 
-    if (!adminLogado || !adminLogado.empresa) {
-      return res.status(401).json({ error: 'Empresa do administrador não identificada.' });
+    if (erroAdmin) {
+      return res.status(503).json({ error: 'Falha temporária ao consultar empresa do usuário.' });
+    }
+
+    if (!adminLogado || adminLogado.ativo === false || !adminLogado.empresa) {
+      return res.status(403).json({ error: 'Usuário sem vínculo ativo com empresa.' });
     }
 
     const { data: equipe, error: erroEquipe } = await supabaseAdmin
@@ -376,7 +438,6 @@ async function listarEquipeDaEmpresa(req, res) {
 router.get('/equipe', autenticarToken, listarEquipeDaEmpresa);
 router.get('/', autenticarToken, listarEquipeDaEmpresa);
 
-// Rota para Ativar ou Desativar o acesso de um funcionário
 router.patch('/status/:id', autenticarToken, async (req, res) => {
   const { id } = req.params;
   const { ativo } = req.body;
@@ -385,12 +446,12 @@ router.patch('/status/:id', autenticarToken, async (req, res) => {
   try {
     const { data: adminLogado } = await supabaseAdmin
       .from('usuarios')
-      .select('cargo, empresa, email')
+      .select('cargo, empresa, email, ativo')
       .eq('id', adminId)
       .maybeSingle();
 
-    if (!adminLogado) {
-      return res.status(401).json({ error: 'Sessão de administrador inválida.' });
+    if (!adminLogado || adminLogado.ativo === false) {
+      return res.status(403).json({ error: 'Sessão de administrador inválida ou inativa.' });
     }
 
     const cargoAdmin = (adminLogado.cargo || '').toLowerCase();
@@ -422,10 +483,13 @@ router.patch('/status/:id', autenticarToken, async (req, res) => {
       return res.status(400).json({ error: erroUpdate.message });
     }
 
-    cachePerfil.delete(id);
+    await invalidarCachesEmTodasInstancias({
+      id: funcionario.id,
+      email: funcionario.email,
+    });
 
-    return res.status(200).json({ 
-      message: `Funcionário ${ativo ? 'ativado' : 'desativado'} com sucesso!` 
+    return res.status(200).json({
+      message: `Funcionário ${ativo ? 'ativado' : 'desativado'} com sucesso!`,
     });
   } catch (err) {
     console.error('Erro ao alterar status:', err);
@@ -433,7 +497,6 @@ router.patch('/status/:id', autenticarToken, async (req, res) => {
   }
 });
 
-// Rota protegida para cadastrar novo funcionário
 router.post('/cadastrar', autenticarToken, async (req, res) => {
   const { nome, empresa, cnpj, regiao, cpf, data_nascimento, email, cargo, senha } = req.body;
   const adminId = req.user?.id || req.user?.sub || req.user?.userId;
@@ -443,8 +506,8 @@ router.post('/cadastrar', autenticarToken, async (req, res) => {
   }
 
   if (!validarRequisitosSenha(senha)) {
-    return res.status(400).json({ 
-      error: 'A senha do funcionário deve conter no mínimo 6 caracteres, 1 letra maiúscula, 1 número e 1 caractere especial.' 
+    return res.status(400).json({
+      error: 'A senha do funcionário deve conter no mínimo 6 caracteres, 1 letra maiúscula, 1 número e 1 caractere especial.',
     });
   }
 
@@ -455,8 +518,8 @@ router.post('/cadastrar', autenticarToken, async (req, res) => {
       .eq('id', adminId)
       .maybeSingle();
 
-    if (erroAdmin || !admin) {
-      return res.status(401).json({ error: 'Sessão de administrador inválida.' });
+    if (erroAdmin || !admin || admin.ativo === false) {
+      return res.status(403).json({ error: 'Sessão de administrador inválida ou inativa.' });
     }
 
     const cargoAdmin = (admin.cargo || admin.role || '').toLowerCase();
@@ -473,8 +536,8 @@ router.post('/cadastrar', autenticarToken, async (req, res) => {
         empresa: empresa || admin.empresa,
         cnpj: cnpj || admin.cnpj,
         regiao: regiao || admin.regiao,
-        cargo: cargo || 'operador'
-      }
+        cargo: cargo || 'operador',
+      },
     });
 
     if (authError) {
@@ -496,10 +559,10 @@ router.post('/cadastrar', autenticarToken, async (req, res) => {
           data_nascimento: data_nascimento || null,
           email: email.trim(),
           cargo: cargo || 'operador',
-          senha, 
+          senha,
           data_cadastro: new Date().toISOString(),
-          ativo: true
-        }
+          ativo: true,
+        },
       ], { onConflict: 'id' })
       .select();
 
@@ -514,7 +577,6 @@ router.post('/cadastrar', autenticarToken, async (req, res) => {
   }
 });
 
-// Rota para Exclusão Segura de Funcionário
 router.delete('/excluir', autenticarToken, async (req, res) => {
   const { nome, cpf, email, senha_admin } = req.body;
   const adminId = req.user?.id || req.user?.sub || req.user?.userId;
@@ -530,8 +592,8 @@ router.delete('/excluir', autenticarToken, async (req, res) => {
       .eq('id', adminId)
       .maybeSingle();
 
-    if (erroAdmin || !admin) {
-      return res.status(401).json({ error: 'Sessão de administrador inválida.' });
+    if (erroAdmin || !admin || admin.ativo === false) {
+      return res.status(403).json({ error: 'Sessão de administrador inválida ou inativa.' });
     }
 
     const cargoAdmin = (admin.cargo || admin.role || '').toLowerCase();
@@ -544,7 +606,7 @@ router.delete('/excluir', autenticarToken, async (req, res) => {
     } else if (!admin.senha) {
       const { error: authCheckError } = await supabase.auth.signInWithPassword({
         email: admin.email,
-        password: senha_admin
+        password: senha_admin,
       });
       if (authCheckError) {
         return res.status(401).json({ error: 'Senha de administrador incorreta.' });
@@ -564,12 +626,15 @@ router.delete('/excluir', autenticarToken, async (req, res) => {
       .maybeSingle();
 
     if (erroBusca || !funcionario) {
-      return res.status(404).json({ 
-        error: 'Funcionário não encontrado. Verifique se o Nome, CPF e E-mail coincidem exatamente com o registo.' 
+      return res.status(404).json({
+        error: 'Funcionário não encontrado. Verifique se o Nome, CPF e E-mail coincidem exatamente com o registo.',
       });
     }
 
-    cachePerfil.delete(funcionario.id);
+    await invalidarCachesEmTodasInstancias({
+      id: funcionario.id,
+      email: funcionario.email,
+    });
 
     const { error: erroExclusao } = await supabaseAdmin
       .from('usuarios')

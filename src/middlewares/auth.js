@@ -1,20 +1,22 @@
 const { supabase, supabaseAdmin } = require('../config/supabase');
+const barramentoCache = require('../services/barramentoCache');
 
-// Usa o supabaseAdmin para evitar bloqueios de RLS na leitura da tabela public.usuarios
 const dbClient = supabaseAdmin || supabase;
 
-// Cache em memória RAM para sessões validadas (válido por 5 minutos)
 const cacheSessao = new Map();
-// Fila de promessas para evitar consultas duplicadas quando a página dispara vários fetches simultâneos
 const validacoesEmAndamento = new Map();
-const TEMPO_CACHE_AUTH_MS = 5 * 60 * 1000;
+
+const METODOS_SENSIVEIS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const TETO_CACHE_MS = 60 * 1000;
+
+let desinscreverBarramento = null;
 
 function extrairToken(req) {
   let token = null;
-  const authHeader = req.headers.authorization || req.headers.Authorization;
+  const authHeader = req.headers?.authorization || req.headers?.Authorization;
 
-  if (authHeader) {
-    const parts = authHeader.split(' ');
+  if (authHeader && typeof authHeader === 'string') {
+    const parts = authHeader.trim().split(/\s+/);
     if (parts.length === 2 && /^Bearer$/i.test(parts[0])) {
       token = parts[1];
     } else if (parts.length === 1) {
@@ -22,8 +24,10 @@ function extrairToken(req) {
     }
   }
 
-  if ((!token || token === 'null' || token === 'undefined') && req.headers.cookie) {
-    const match = req.headers.cookie.match(/(?:^|;\s*)(?:token|access_token|supabase_token|nexus_token)=([^;]*)/);
+  if ((!token || token === 'null' || token === 'undefined') && req.headers?.cookie) {
+    const match = req.headers.cookie.match(
+      /(?:^|;\s*)(?:token|access_token|supabase_token|nexus_token)=([^;]*)/
+    );
     if (match) {
       token = decodeURIComponent(match[1]);
     }
@@ -36,122 +40,191 @@ function extrairToken(req) {
   return token;
 }
 
-function decodificarJwtLocal(token) {
-  if (!token || token.split('.').length !== 3) return null;
-  try {
-    const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
-    const agora = Math.floor(Date.now() / 1000);
-    if (payload.exp && payload.exp <= agora) {
-      return { expirado: true, payload };
-    }
-    return { expirado: false, payload };
-  } catch (e) {
-    return null;
+function isOperacaoSensivel(req) {
+  const metodo = String(req.method || '').toUpperCase();
+  if (METODOS_SENSIVEIS.has(metodo)) return true;
+
+  const url = String(req.originalUrl || req.url || '');
+  return /\/(usuarios|utilizadores|permissoes|roles|empresas|configuracoes|admin|seed)/i.test(url);
+}
+
+function isErroIndisponibilidadeProvedor(err, authResult) {
+  const mensagem = String(err?.message || authResult?.error?.message || '').toLowerCase();
+  const status = Number(err?.status || authResult?.error?.status || 0);
+
+  if (status >= 500 || status === 502 || status === 503 || status === 504) return true;
+  return (
+    mensagem.includes('fetch failed') ||
+    mensagem.includes('network') ||
+    mensagem.includes('timeout') ||
+    mensagem.includes('econnrefused') ||
+    mensagem.includes('enotfound') ||
+    mensagem.includes('service unavailable') ||
+    mensagem.includes('bad gateway')
+  );
+}
+
+function calcularExpiracaoCacheMs(user, token) {
+  const agoraMs = Date.now();
+  let expMs = null;
+
+  if (user?.expires_at) {
+    const parsed =
+      typeof user.expires_at === 'number'
+        ? user.expires_at > 1e12
+          ? user.expires_at
+          : user.expires_at * 1000
+        : Date.parse(user.expires_at);
+    if (Number.isFinite(parsed)) expMs = parsed;
   }
+
+  if (!expMs && token && token.split('.').length === 3) {
+    try {
+      const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+      if (typeof payload?.exp === 'number' && Number.isFinite(payload.exp)) {
+        expMs = payload.exp * 1000;
+      }
+    } catch (_) {
+      expMs = null;
+    }
+  }
+
+  if (!expMs || expMs <= agoraMs) return 0;
+  return Math.min(expMs - agoraMs, TETO_CACHE_MS);
+}
+
+async function buscarVinculoAtivo(userId, emailConfirmado) {
+  let { data: usuarioDb, error } = await dbClient
+    .from('usuarios')
+    .select('id, nome, email, empresa, cargo, cnpj, regiao, ativo')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (error) {
+    throw error;
+  }
+
+  if (!usuarioDb && emailConfirmado) {
+    const resEmail = await dbClient
+      .from('usuarios')
+      .select('id, nome, email, empresa, cargo, cnpj, regiao, ativo')
+      .ilike('email', String(emailConfirmado).trim())
+      .maybeSingle();
+
+    if (resEmail.error) throw resEmail.error;
+    usuarioDb = resEmail.data || null;
+  }
+
+  if (!usuarioDb) {
+    return { erroStatus: 403, erroMsg: 'Usuário sem vínculo cadastrado no sistema.' };
+  }
+
+  if (usuarioDb.ativo !== true) {
+    return { erroStatus: 403, erroMsg: 'O acesso desta conta encontra-se desativado.' };
+  }
+
+  if (!usuarioDb.empresa || !String(usuarioDb.empresa).trim()) {
+    return { erroStatus: 403, erroMsg: 'Usuário sem vínculo ativo com empresa.' };
+  }
+
+  if (!usuarioDb.cargo || !String(usuarioDb.cargo).trim()) {
+    return { erroStatus: 403, erroMsg: 'Usuário sem cargo ou permissão atribuída.' };
+  }
+
+  return {
+    userObj: {
+      id: usuarioDb.id,
+      sub: usuarioDb.id,
+      userId: usuarioDb.id,
+      nome: usuarioDb.nome,
+      email: usuarioDb.email || emailConfirmado || null,
+      empresa: usuarioDb.empresa,
+      cargo: usuarioDb.cargo,
+      cnpj: usuarioDb.cnpj || '',
+      regiao: usuarioDb.regiao || '',
+      ativo: true,
+      user_metadata: {
+        nome: usuarioDb.nome,
+        empresa: usuarioDb.empresa,
+        cargo: usuarioDb.cargo,
+        cnpj: usuarioDb.cnpj || '',
+        regiao: usuarioDb.regiao || '',
+      },
+    },
+  };
 }
 
 async function resolverUsuarioPorToken(token) {
-  // 1. Descodifica o JWT localmente (0ms) para já obter o ID e Email antes de ir à rede
-  const jwtInfo = decodificarJwtLocal(token);
-  if (jwtInfo && jwtInfo.expirado) {
-    return { erroStatus: 401, erroMsg: 'Token expirado.' };
+  let authResult;
+  try {
+    authResult = await dbClient.auth.getUser(token);
+  } catch (err) {
+    return {
+      erroStatus: 503,
+      erroMsg: 'Provedor de autenticação temporariamente indisponível.',
+    };
   }
 
-  let idAlvo = jwtInfo?.payload?.sub || null;
-  let emailAlvo = jwtInfo?.payload?.email || null;
-  let metadataAlvo = jwtInfo?.payload?.user_metadata || {};
-  let tokenDecodificadoValido = Boolean(idAlvo || emailAlvo);
-
-  // 2. Executa a validação do Auth e a busca na tabela 'usuarios' EM PARALELO (corta o tempo pela metade)
-  const promessaAuth = dbClient.auth.getUser(token).catch(() => ({ data: null }));
-  const promessaUsuarioPorId = idAlvo
-    ? dbClient
-        .from('usuarios')
-        .select('id, nome, email, empresa, cargo, cnpj, regiao, ativo')
-        .eq('id', idAlvo)
-        .maybeSingle()
-    : Promise.resolve({ data: null });
-
-  const [resAuth, resUsuarioId] = await Promise.all([promessaAuth, promessaUsuarioPorId]);
-
-  const user = resAuth?.data?.user || null;
-  if (user) {
-    idAlvo = user.id || idAlvo;
-    emailAlvo = user.email || emailAlvo;
-    metadataAlvo = { ...metadataAlvo, ...(user.user_metadata || {}) };
-    tokenDecodificadoValido = true;
+  const user = authResult?.data?.user || null;
+  if (!user || !user.id || authResult?.error) {
+    if (isErroIndisponibilidadeProvedor(null, authResult)) {
+      return {
+        erroStatus: 503,
+        erroMsg: 'Provedor de autenticação temporariamente indisponível.',
+      };
+    }
+    return { erroStatus: 401, erroMsg: 'Token inválido ou expirado.' };
   }
 
-  let usuarioDb = resUsuarioId?.data || null;
-
-  // Fallback: busca por e-mail apenas se não encontrou pelo ID
-  if (!usuarioDb && emailAlvo) {
-    const { data: porEmail } = await dbClient
-      .from('usuarios')
-      .select('id, nome, email, empresa, cargo, cnpj, regiao, ativo')
-      .ilike('email', emailAlvo.trim())
-      .maybeSingle();
-    if (porEmail) usuarioDb = porEmail;
-  }
-
-  // 3. Se encontrou no banco, verifica se está ativo e monta o objeto completo
-  if (usuarioDb) {
-    if (usuarioDb.ativo === false) {
-      return { erroStatus: 403, erroMsg: 'O acesso desta conta encontra-se desativado.' };
+  try {
+    const vinculo = await buscarVinculoAtivo(user.id, user.email);
+    if (vinculo.erroStatus) {
+      return vinculo;
     }
 
+    const ttlMs = calcularExpiracaoCacheMs(user, token);
     return {
-      userObj: {
-        ...(user || {}),
-        id: usuarioDb.id,
-        sub: usuarioDb.id,
-        userId: usuarioDb.id,
-        nome: usuarioDb.nome || 'Utilizador Nexus',
-        email: usuarioDb.email,
-        empresa: usuarioDb.empresa || 'Nexus Controller',
-        cargo: usuarioDb.cargo || 'Administrador',
-        cnpj: usuarioDb.cnpj || '',
-        regiao: usuarioDb.regiao || 'Nacional / PR',
-        ativo: true,
-        user_metadata: {
-          nome: usuarioDb.nome,
-          empresa: usuarioDb.empresa,
-          cargo: usuarioDb.cargo,
-          cnpj: usuarioDb.cnpj,
-          regiao: usuarioDb.regiao
-        }
-      }
+      userObj: vinculo.userObj,
+      expiresAt: ttlMs > 0 ? Date.now() + ttlMs : 0,
+    };
+  } catch (err) {
+    return {
+      erroStatus: 503,
+      erroMsg: 'Falha temporária ao validar vínculo do usuário.',
     };
   }
+}
 
-  // 4. Fallback seguro caso o token seja válido mas o registo ainda não exista na tabela
-  const isDemo = emailAlvo && emailAlvo.toLowerCase() === 'admin@nexusdemo.com';
-  if (tokenDecodificadoValido || isDemo) {
-    const fallbackId = isDemo ? '7d537a13-38d1-4447-a4f4-3a214a9be799' : (idAlvo || '7d537a13-38d1-4447-a4f4-3a214a9be799');
-    const fallbackEmpresa = metadataAlvo?.empresa || (isDemo ? 'Nexus Demo' : 'Nexus Controller');
-    const fallbackCargo = metadataAlvo?.cargo || 'Administrador';
-    const fallbackNome = metadataAlvo?.nome || (isDemo ? 'Admin Demonstração' : 'Utilizador Nexus');
-
-    return {
-      userObj: {
-        id: fallbackId,
-        sub: fallbackId,
-        userId: fallbackId,
-        nome: fallbackNome,
-        email: emailAlvo || 'admin@nexusdemo.com',
-        empresa: fallbackEmpresa,
-        cargo: fallbackCargo,
-        ativo: true,
-        user_metadata: {
-          nome: fallbackNome,
-          empresa: fallbackEmpresa,
-          cargo: fallbackCargo
-        }
-      }
-    };
+function limparCacheLocal(identificador) {
+  if (!identificador) {
+    cacheSessao.clear();
+    return;
   }
 
-  return { erroStatus: 401, erroMsg: 'Token inválido ou expirado.' };
+  const idAlvo = typeof identificador === 'object' ? identificador.id : identificador;
+  const emailAlvo =
+    typeof identificador === 'object' && identificador.email
+      ? String(identificador.email).toLowerCase().trim()
+      : typeof identificador === 'string' && identificador.includes('@')
+        ? identificador.toLowerCase().trim()
+        : null;
+
+  for (const [chaveToken, valor] of cacheSessao.entries()) {
+    const u = valor?.userObj;
+    const correspondeId = idAlvo && (u?.id === idAlvo || u?.userId === idAlvo);
+    const correspondeEmail =
+      emailAlvo && u?.email && String(u.email).toLowerCase().trim() === emailAlvo;
+
+    if (correspondeId || correspondeEmail) {
+      cacheSessao.delete(chaveToken);
+    }
+  }
+}
+
+if (!desinscreverBarramento && barramentoCache?.assinar) {
+  desinscreverBarramento = barramentoCache.assinar((payload) => {
+    limparCacheLocal(payload);
+  });
 }
 
 const autenticarToken = async (req, res, next) => {
@@ -160,18 +233,18 @@ const autenticarToken = async (req, res, next) => {
     return res.status(401).json({ error: 'Token não fornecido.' });
   }
 
+  const ignorarCache = isOperacaoSensivel(req);
+
   try {
-    // 1. Retorno instantâneo (0ms) se a sessão já estiver no cache em memória
-    if (cacheSessao.has(token)) {
+    if (!ignorarCache && cacheSessao.has(token)) {
       const itemCache = cacheSessao.get(token);
-      if (Date.now() - itemCache.timestamp < TEMPO_CACHE_AUTH_MS) {
+      if (itemCache.expiresAt && Date.now() < itemCache.expiresAt && itemCache.userObj?.ativo === true) {
         req.user = itemCache.userObj;
         return next();
       }
       cacheSessao.delete(token);
     }
 
-    // 2. Se outra requisição simultânea já estiver a validar este mesmo token, aguarda a mesma promessa
     let promessaValidacao = validacoesEmAndamento.get(token);
     if (!promessaValidacao) {
       promessaValidacao = resolverUsuarioPorToken(token);
@@ -189,33 +262,35 @@ const autenticarToken = async (req, res, next) => {
       return res.status(resultado.erroStatus).json({ error: resultado.erroMsg });
     }
 
-    // 3. Salva no cache de memória e avança imediatamente
-    cacheSessao.set(token, {
-      userObj: resultado.userObj,
-      timestamp: Date.now()
-    });
+    if (!ignorarCache && resultado.expiresAt && resultado.expiresAt > Date.now()) {
+      cacheSessao.set(token, {
+        userObj: resultado.userObj,
+        expiresAt: resultado.expiresAt,
+      });
+    }
 
     req.user = resultado.userObj;
     return next();
   } catch (err) {
     console.error('🔥 [AUTH INSPECTOR] Erro no middleware:', err);
-    return res.status(500).json({ error: 'Erro interno ao validar autenticação.' });
+    return res.status(503).json({ error: 'Erro temporário ao validar autenticação.' });
   }
 };
 
-// Permite limpar o cache quando um utilizador é desativado ou alterado
-autenticarToken.limparCache = (identificador) => {
-  if (!identificador) {
-    cacheSessao.clear();
-    return;
-  }
-  const alvo = String(identificador).toLowerCase().trim();
-  for (const [chaveToken, valor] of cacheSessao.entries()) {
-    const u = valor.userObj;
-    if (u?.id === identificador || (u?.email && u.email.toLowerCase().trim() === alvo)) {
-      cacheSessao.delete(chaveToken);
-    }
+autenticarToken.limparCache = async (identificador, { propagar = false } = {}) => {
+  limparCacheLocal(identificador);
+  if (propagar && barramentoCache?.publicar) {
+    const payload =
+      typeof identificador === 'object' && identificador !== null
+        ? identificador
+        : {
+            id: identificador && !String(identificador).includes('@') ? identificador : null,
+            email: identificador && String(identificador).includes('@') ? identificador : null,
+          };
+    barramentoCache.publicar(payload);
   }
 };
+
+autenticarToken.limparCacheLocal = limparCacheLocal;
 
 module.exports = autenticarToken;
