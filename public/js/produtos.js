@@ -336,7 +336,9 @@ async function inicializarPaginaProdutos() {
     }
   });
 
-  setupModalEvents();
+  if (typeof setupModalEvents === 'function') {
+    setupModalEvents();
+  }
   setupConfirmacaoExclusao();
   setupModalSuporte();
 }
@@ -345,6 +347,84 @@ if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', inicializarPaginaProdutos);
 } else {
   inicializarPaginaProdutos();
+}
+
+function atualizarContadoresFiltro() {
+  const lista = Array.isArray(produtosCache) ? produtosCache : [];
+
+  let totalTodos = 0;
+  let totalNormal = 0;
+  let totalBaixo = 0;
+  let totalInativo = 0;
+
+  lista.forEach((p) => {
+    totalTodos++;
+    const estoque = Number(p.estoque ?? p.quantidade ?? 0);
+    const min = Number(p.quantidade_minima ?? p.estoque_minimo ?? 12);
+    const ativo = p.ativo !== false;
+
+    if (!ativo) {
+      totalInativo++;
+    } else if (estoque <= min) {
+      totalBaixo++;
+    } else {
+      totalNormal++;
+    }
+  });
+
+  const mapaContadores = {
+    countFiltroTodos: totalTodos,
+    contadorTodos: totalTodos,
+    countFiltroNormal: totalNormal,
+    contadorNormal: totalNormal,
+    countFiltroBaixo: totalBaixo,
+    contadorEstoqueBaixo: totalBaixo,
+    countFiltroInativo: totalInativo,
+    contadorInativo: totalInativo
+  };
+
+  Object.entries(mapaContadores).forEach(([id, valor]) => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.textContent = String(valor);
+    }
+  });
+
+  document.querySelectorAll('.btn-filtro-status').forEach((btn) => {
+    const status = btn.getAttribute('data-status');
+    const badge = btn.querySelector('[data-contador], .contador-filtro');
+    if (!badge) return;
+    if (status === 'todos') badge.textContent = String(totalTodos);
+    else if (status === 'normal') badge.textContent = String(totalNormal);
+    else if (status === 'baixo' || status === 'critico') badge.textContent = String(totalBaixo);
+    else if (status === 'inativo') badge.textContent = String(totalInativo);
+  });
+}
+
+function aplicarFiltros() {
+  const termo = (document.getElementById('inputSearchProdutos')?.value || '').toLowerCase().trim();
+  const lista = Array.isArray(produtosCache) ? produtosCache : [];
+
+  const filtrados = lista.filter((p) => {
+    const estoque = Number(p.estoque ?? p.quantidade ?? 0);
+    const min = Number(p.quantidade_minima ?? p.estoque_minimo ?? 12);
+    const ativo = p.ativo !== false;
+
+    if (statusFiltroAtivo === 'normal' && (!ativo || estoque <= min)) return false;
+    if ((statusFiltroAtivo === 'baixo' || statusFiltroAtivo === 'critico') && (!ativo || estoque > min)) return false;
+    if (statusFiltroAtivo === 'inativo' && ativo) return false;
+
+    if (!termo) return true;
+
+    const nome = String(p.nome || '').toLowerCase();
+    const sku = String(p.sku || '').toLowerCase();
+    const categoria = String(p.categoria || '').toLowerCase();
+    const fornecedor = String(p.fornecedor || '').toLowerCase();
+
+    return nome.includes(termo) || sku.includes(termo) || categoria.includes(termo) || fornecedor.includes(termo);
+  });
+
+  renderizarTabela(filtrados);
 }
 
 function setupAbasNavegacao() {
