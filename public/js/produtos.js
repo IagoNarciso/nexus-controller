@@ -72,16 +72,33 @@ let fornecedoresCache = [];
 let statusFiltroAtivo = 'todos';
 let produtoParaExcluirId = null;
 
-// Aplicação instantânea do cache de pendências ao carregar o script
-(function aplicarCacheInstantaneo() {
+function ehOperadorAtual() {
   let userObj = {};
   try {
-    userObj = JSON.parse(localStorage.getItem('nexus_user') || '{}');
+    userObj = JSON.parse(
+      localStorage.getItem('nexus_user') ||
+        localStorage.getItem('user') ||
+        localStorage.getItem('usuario') ||
+        '{}'
+    );
   } catch (e) {}
-  const rawRole = localStorage.getItem('nexus_user_role') || userObj.role || userObj.cargo || 'Administrador';
-  const isOperador = String(rawRole).toLowerCase().trim() === 'operador';
 
+  const rawRole =
+    localStorage.getItem('nexus_user_role') ||
+    localStorage.getItem('nexus_user_nivel') ||
+    userObj.role ||
+    userObj.cargo ||
+    'Administrador';
+
+  const roleLower = String(rawRole).toLowerCase().trim();
+  return roleLower === 'operador' || roleLower === 'operator';
+}
+
+// Aplicação instantânea do cache de pendências ao carregar o script
+(function aplicarCacheInstantaneo() {
+  const isOperador = ehOperadorAtual();
   const cacheSalvo = localStorage.getItem('nexus_pendentes_cache');
+
   if (cacheSalvo !== null && !isOperador) {
     const qtdCache = parseInt(cacheSalvo, 10);
     const badgeMenuProdutos = document.getElementById('badgeMenuProdutos');
@@ -167,6 +184,13 @@ function calcularDadosMargem(precoCusto, precoVenda) {
   };
 }
 
+function formatarMoedaBRL(valor) {
+  return Number(valor || 0).toLocaleString('pt-BR', {
+    style: 'currency',
+    currency: 'BRL'
+  });
+}
+
 function aplicarPreferenciasGlobais() {
   try {
     const prefs = JSON.parse(localStorage.getItem('nexus_prefs'));
@@ -196,25 +220,7 @@ function aplicarPreferenciasGlobais() {
 
 // Oculta a aba e a seção de Aprovações caso o usuário seja Operador
 function aplicarRestricaoAprovacoesProdutos() {
-  let userObj = {};
-  try {
-    userObj = JSON.parse(
-      localStorage.getItem('nexus_user') ||
-        localStorage.getItem('user') ||
-        localStorage.getItem('usuario') ||
-        '{}'
-    );
-  } catch (e) {}
-
-  const rawRole =
-    localStorage.getItem('nexus_user_role') ||
-    localStorage.getItem('nexus_user_nivel') ||
-    userObj.role ||
-    userObj.cargo ||
-    'Administrador';
-
-  const roleLower = String(rawRole).toLowerCase().trim();
-  const isOperador = roleLower === 'operador' || roleLower === 'operator';
+  const isOperador = ehOperadorAtual();
 
   if (isOperador) {
     const tabAprovacoes = document.getElementById('tabAprovacoes');
@@ -228,6 +234,34 @@ function aplicarRestricaoAprovacoesProdutos() {
     if (secaoAprovacoes) {
       secaoAprovacoes.style.display = 'none';
     }
+  }
+}
+
+function atualizarSubtituloItensCadastrados(quantidade) {
+  const total = Number(quantidade || 0);
+  const textoFormatado = `${total} ${total === 1 ? 'item cadastrado' : 'itens cadastrados'}`;
+
+  const idsCandidatos = [
+    'totalItensCadastrados',
+    'contadorItensCadastrados',
+    'subtituloProdutos',
+    'qtdProdutosCadastrados'
+  ];
+
+  for (const id of idsCandidatos) {
+    const el = document.getElementById(id);
+    if (el) {
+      el.textContent = textoFormatado;
+      return;
+    }
+  }
+
+  const h1Produtos = Array.from(document.querySelectorAll('h1')).find(
+    (h) => (h.textContent || '').trim().toLowerCase() === 'produtos'
+  );
+  const irmaoTexto = h1Produtos?.nextElementSibling;
+  if (irmaoTexto && /carregando|itens cadastrados|item cadastrado/i.test(irmaoTexto.textContent || '')) {
+    irmaoTexto.textContent = textoFormatado;
   }
 }
 
@@ -279,13 +313,7 @@ async function inicializarPaginaProdutos() {
   await carregarFornecedoresSugestao();
   await carregarProdutos();
 
-  let userObj = {};
-  try {
-    userObj = JSON.parse(localStorage.getItem('nexus_user') || '{}');
-  } catch (e) {}
-  const rawRole = localStorage.getItem('nexus_user_role') || userObj.role || userObj.cargo || 'Administrador';
-  const isOperador = String(rawRole).toLowerCase().trim() === 'operador';
-
+  const isOperador = ehOperadorAtual();
   if (!isOperador) {
     await carregarProdutosPendentes();
   } else {
@@ -372,6 +400,8 @@ function atualizarContadoresFiltro() {
     }
   });
 
+  atualizarSubtituloItensCadastrados(totalTodos);
+
   const mapaContadores = {
     countFiltroTodos: totalTodos,
     contadorTodos: totalTodos,
@@ -392,12 +422,23 @@ function atualizarContadoresFiltro() {
 
   document.querySelectorAll('.btn-filtro-status').forEach((btn) => {
     const status = btn.getAttribute('data-status');
-    const badge = btn.querySelector('[data-contador], .contador-filtro');
-    if (!badge) return;
-    if (status === 'todos') badge.textContent = String(totalTodos);
-    else if (status === 'normal') badge.textContent = String(totalNormal);
-    else if (status === 'baixo' || status === 'critico') badge.textContent = String(totalBaixo);
-    else if (status === 'inativo') badge.textContent = String(totalInativo);
+    const valorStatus =
+      status === 'todos'
+        ? totalTodos
+        : status === 'normal'
+          ? totalNormal
+          : status === 'baixo' || status === 'critico'
+            ? totalBaixo
+            : status === 'inativo'
+              ? totalInativo
+              : null;
+
+    if (valorStatus === null) return;
+
+    const badge = btn.querySelector('[data-contador], .contador-filtro, span:last-child');
+    if (badge && badge !== btn) {
+      badge.textContent = `(${valorStatus})`;
+    }
   });
 }
 
@@ -824,13 +865,7 @@ async function renderizarTabelaAprovacoes(pendentes) {
   const secaoAprovacoes = document.getElementById('secaoAprovacoes');
   const containerAcoesLote = document.getElementById('containerAcoesEmMassa');
 
-  let userObj = {};
-  try {
-    userObj = JSON.parse(localStorage.getItem('nexus_user') || '{}');
-  } catch (e) {}
-  const rawRole = localStorage.getItem('nexus_user_role') || userObj.role || userObj.cargo || 'Administrador';
-  const isOperador = String(rawRole).toLowerCase().trim() === 'operador';
-
+  const isOperador = ehOperadorAtual();
   if (isOperador) {
     if (badgeMenuProdutos) badgeMenuProdutos.classList.add('hidden');
     return;
@@ -918,10 +953,7 @@ async function renderizarTabelaAprovacoes(pendentes) {
   const frag = document.createDocumentFragment();
 
   pendentes.forEach((p) => {
-    const precoVenda = Number(p.preco_venda ?? p.preco ?? 0).toLocaleString('pt-BR', {
-      style: 'currency',
-      currency: 'BRL'
-    });
+    const precoVenda = formatarMoedaBRL(p.preco_venda ?? p.preco ?? 0);
     const estoque = Number(p.estoque ?? p.quantidade ?? 0);
     const dataSubmissao = p.created_at ? new Date(p.created_at).toLocaleDateString('pt-BR') : 'Data N/A';
 
@@ -1096,10 +1128,30 @@ async function executarModeracao(id, novoStatus) {
   }
 }
 
+function obterNumColunasTabela(tbody) {
+  const thCount = tbody?.closest('table')?.querySelectorAll('thead tr th')?.length;
+  return thCount && thCount > 0 ? thCount : 7;
+}
+
+function criarBotaoIconeAcao(titulo, classesCor, iconeClasse, onClickHandler) {
+  const btn = criarElementoProd(
+    'button',
+    `p-1.5 rounded-lg transition-colors cursor-pointer ${classesCor}`
+  );
+  btn.type = 'button';
+  btn.title = titulo;
+  btn.setAttribute('aria-label', titulo);
+  btn.appendChild(criarElementoProd('i', iconeClasse));
+  btn.addEventListener('click', onClickHandler);
+  return btn;
+}
+
 // Renderização segura da tabela de catálogo por DOM (sem innerHTML)
 function renderizarTabela(lista) {
   const tbody = document.getElementById('tabelaProdutosBody');
   if (!tbody) return;
+
+  const totalColunas = obterNumColunasTabela(tbody);
 
   if (!lista || lista.length === 0) {
     const tr = criarElementoProd('tr');
@@ -1108,7 +1160,7 @@ function renderizarTabela(lista) {
       'py-12 text-center text-slate-400 font-medium text-xs',
       'Nenhum produto encontrado.'
     );
-    td.colSpan = 8;
+    td.colSpan = totalColunas;
     tr.appendChild(td);
     tbody.replaceChildren(tr);
     return;
@@ -1120,28 +1172,28 @@ function renderizarTabela(lista) {
     const nomeLiteral = String(p.nome ?? '');
     const skuLiteral = String(p.sku ?? 'N/A');
     const categoriaLiteral = String(p.categoria ?? 'Geral');
-    const fornecedorLiteral = String(p.fornecedor ?? 'Não informado');
 
     const estoque = Number(p.estoque ?? p.quantidade ?? 0);
-    const min = Number(p.quantidade_minima ?? 12);
+    const min = Number(p.quantidade_minima ?? p.estoque_minimo ?? 12);
     const custo = Number(p.preco_custo ?? 0);
     const venda = Number(p.preco_venda ?? p.preco ?? 0);
-    const { temMargem, margemPercentual } = calcularDadosMargem(custo, venda);
+    const { temMargem, lucroBruto, margemPercentual } = calcularDadosMargem(custo, venda);
     const ativo = p.ativo !== false;
 
     const tr = criarElementoProd('tr', 'hover:bg-slate-50/80 dark:hover:bg-[#15241F]/60 transition-colors');
 
-    // Coluna Produto
+    // Coluna 1: Produto
     const tdProd = criarElementoProd('td', 'py-3.5 px-6');
     const flexProd = criarElementoProd('div', 'flex items-center space-x-3');
-    const iniciais = nomeLiteral
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((parte) => parte[0])
-      .join('')
-      .toUpperCase() || 'PR';
+    const iniciais =
+      nomeLiteral
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((parte) => parte[0])
+        .join('')
+        .toUpperCase() || 'PR';
     const avatar = criarElementoProd(
       'div',
       `w-9 h-9 rounded-xl font-bold text-xs flex items-center justify-center shrink-0 ${avatarBgColors[idx % avatarBgColors.length]}`,
@@ -1154,66 +1206,96 @@ function renderizarTabela(lista) {
     flexProd.append(avatar, infoProd);
     tdProd.appendChild(flexProd);
 
-    // Coluna Categoria
-    const tdCat = criarElementoProd('td', 'py-3.5 px-4 text-xs font-medium text-slate-600 dark:text-slate-300', categoriaLiteral);
+    // Coluna 2: Categoria
+    const tdCat = criarElementoProd(
+      'td',
+      'py-3.5 px-4 text-xs font-medium text-slate-600 dark:text-slate-300 whitespace-nowrap',
+      categoriaLiteral
+    );
 
-    // Coluna Fornecedor
-    const tdForn = criarElementoProd('td', 'py-3.5 px-4 text-xs text-slate-600 dark:text-slate-300', fornecedorLiteral);
-
-    // Coluna Estoque
-    const tdEst = criarElementoProd('td', 'py-3.5 px-4 text-xs');
+    // Coluna 3: Estoque / Mín.
+    const tdEst = criarElementoProd('td', 'py-3.5 px-4 text-xs whitespace-nowrap');
     const pEst = criarElementoProd('p', 'font-semibold text-slate-800 dark:text-slate-200', `${estoque} un.`);
-    const pMin = criarElementoProd('p', 'text-[10px] text-slate-400', `Mín: ${min}`);
+    const pMin = criarElementoProd('p', 'text-[10px] text-slate-400', `Mín: ${min} un.`);
     tdEst.append(pEst, pMin);
 
-    // Coluna Preço / Margem
-    const tdPreco = criarElementoProd('td', 'py-3.5 px-4 text-xs');
+    // Coluna 4: Preço de custo
+    const tdCusto = criarElementoProd(
+      'td',
+      'py-3.5 px-4 text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap',
+      formatarMoedaBRL(custo)
+    );
+
+    // Coluna 5: Venda & Margem (+XX.X% (R$ ...))
+    const tdPreco = criarElementoProd('td', 'py-3.5 px-4 text-xs whitespace-nowrap');
     const pVenda = criarElementoProd(
       'p',
       'font-bold text-slate-800 dark:text-slate-100',
-      venda.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+      formatarMoedaBRL(venda)
     );
-    const pMargem = criarElementoProd(
-      'p',
-      'text-[10px] text-slate-400',
-      temMargem ? `Margem: ${margemPercentual.toFixed(1)}%` : 'Margem: N/A'
-    );
+
+    let textoMargem = 'N/A';
+    let classeMargem = 'text-[10px] text-slate-400 font-medium';
+    if (temMargem) {
+      const sinal = margemPercentual >= 0 ? '+' : '';
+      textoMargem = `${sinal}${margemPercentual.toFixed(1)}% (${formatarMoedaBRL(lucroBruto)})`;
+      classeMargem =
+        margemPercentual >= 0
+          ? 'text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold'
+          : 'text-[10px] text-rose-600 dark:text-rose-400 font-semibold';
+    }
+    const pMargem = criarElementoProd('p', classeMargem, textoMargem);
     tdPreco.append(pVenda, pMargem);
 
-    // Coluna Status
-    const tdStatus = criarElementoProd('td', 'py-3.5 px-4 text-xs');
-    const statusLabel = !ativo ? 'Inativo' : estoque <= min ? 'Estoque Baixo' : 'Estoque Normal';
+    // Coluna 6: Status
+    const tdStatus = criarElementoProd('td', 'py-3.5 px-4 text-xs whitespace-nowrap');
+    const statusLabel = !ativo ? 'Inativo' : estoque <= min ? 'Estoque baixo' : 'Estoque normal';
     const statusClass = !ativo
       ? 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
       : estoque <= min
         ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300'
         : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300';
-    tdStatus.appendChild(criarElementoProd('span', `px-2.5 py-1 rounded-full text-[11px] font-semibold ${statusClass}`, statusLabel));
+    tdStatus.appendChild(
+      criarElementoProd('span', `px-2.5 py-1 rounded-full text-[11px] font-semibold ${statusClass}`, statusLabel)
+    );
 
-    // Coluna Ações
-    const tdAcoes = criarElementoProd('td', 'py-3.5 px-6 text-right space-x-1.5 whitespace-nowrap');
+    // Coluna 7: Ações (ícones de editar, alternar status e excluir)
+    const tdAcoes = criarElementoProd('td', 'py-3.5 px-6 text-right space-x-1 whitespace-nowrap');
+
     if (typeof window.editarProduto === 'function') {
-      const btnEditar = criarElementoProd(
-        'button',
-        'px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A2D26] cursor-pointer',
-        'Editar'
+      tdAcoes.appendChild(
+        criarBotaoIconeAcao(
+          'Editar produto',
+          'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1A2D26]',
+          'fa-regular fa-pen-to-square text-xs',
+          () => window.editarProduto(p.id)
+        )
       );
-      btnEditar.type = 'button';
-      btnEditar.addEventListener('click', () => window.editarProduto(p.id));
-      tdAcoes.appendChild(btnEditar);
     }
 
-    const btnExcluir = criarElementoProd(
-      'button',
-      'px-2.5 py-1.5 rounded-lg text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer',
-      'Excluir'
+    if (typeof window.alternarStatusProduto === 'function') {
+      tdAcoes.appendChild(
+        criarBotaoIconeAcao(
+          ativo ? 'Desativar produto' : 'Ativar produto',
+          ativo
+            ? 'text-slate-500 dark:text-slate-400 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30'
+            : 'text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30',
+          ativo ? 'fa-solid fa-circle-pause text-xs' : 'fa-solid fa-circle-play text-xs',
+          () => window.alternarStatusProduto(p.id, !ativo)
+        )
+      );
+    }
+
+    const btnExcluir = criarBotaoIconeAcao(
+      'Excluir produto',
+      'text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40',
+      'fa-regular fa-trash-can text-xs',
+      () => confirmarExclusaoProduto(p.id, nomeLiteral)
     );
-    btnExcluir.type = 'button';
     btnExcluir.dataset.produtoId = String(p.id);
-    btnExcluir.addEventListener('click', () => confirmarExclusaoProduto(p.id, nomeLiteral));
     tdAcoes.appendChild(btnExcluir);
 
-    tr.append(tdProd, tdCat, tdForn, tdEst, tdPreco, tdStatus, tdAcoes);
+    tr.append(tdProd, tdCat, tdEst, tdCusto, tdPreco, tdStatus, tdAcoes);
     frag.appendChild(tr);
   });
 
@@ -1335,11 +1417,11 @@ function exportarProdutosCSV() {
   ];
   const linhas = produtosCache.map((p) => {
     const estoque = Number(p.estoque ?? p.quantidade ?? 0);
-    const min = Number(p.quantidade_minima ?? 12);
+    const min = Number(p.quantidade_minima ?? p.estoque_minimo ?? 12);
     const custo = Number(p.preco_custo ?? 0);
     const venda = Number(p.preco_venda ?? p.preco ?? 0);
     const { temMargem, margemPercentual } = calcularDadosMargem(custo, venda);
-    const status = p.ativo === false ? 'Inativo' : estoque <= min ? 'Estoque Baixo' : 'Estoque Normal';
+    const status = p.ativo === false ? 'Inativo' : estoque <= min ? 'Estoque baixo' : 'Estoque normal';
 
     return [
       `"${p.sku || ''}"`,
