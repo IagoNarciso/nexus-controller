@@ -45,10 +45,13 @@ function obterEscopoEmpresaUsuario(usuario) {
 }
 
 function aplicarEscopoEmpresa(query, escopo) {
-  if (escopo.empresa_id) {
+  if (escopo?.empresa) {
+    return query.eq('empresa', escopo.empresa);
+  }
+  if (escopo?.empresa_id) {
     return query.eq('empresa_id', escopo.empresa_id);
   }
-  return query.eq('empresa', escopo.empresa);
+  return query;
 }
 
 async function autorizarRequisicaoProduto(req, acao) {
