@@ -603,6 +603,12 @@ router.post('/gerar-chave-recuperacao', autenticarToken, async (req, res) => {
   try {
     const authCheck = await obterSolicitanteAutorizado(req, 'recuperacao:gerar');
     if (authCheck.erroStatus) {
+      console.warn('[RBAC] Bloqueio em /gerar-chave-recuperacao:', {
+        status: authCheck.erroStatus,
+        motivo: authCheck.erroMsg,
+        userId: req.user?.id || null,
+        cargoToken: req.user?.cargo || null,
+      });
       return res.status(authCheck.erroStatus).json({ error: authCheck.erroMsg });
     }
     const admin = authCheck.solicitante;
