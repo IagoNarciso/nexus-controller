@@ -630,7 +630,7 @@ router.post('/gerar-chave-recuperacao', autenticarToken, async (req, res) => {
 
     const { data: alvoUsuario, error: erroAlvo } = await supabaseAdmin
       .from('usuarios')
-      .select('id, email, empresa, empresa_id, ativo')
+      .select('id, email, empresa, ativo')
       .ilike('email', emailAlvo)
       .maybeSingle();
 
@@ -650,11 +650,9 @@ router.post('/gerar-chave-recuperacao', autenticarToken, async (req, res) => {
       .from('convites_empresas')
       .insert([
         {
+          codigo: codigoRecuperacao,
           codigo_hash: codigoHash,
           empresa_nome: alvoUsuario.empresa || admin.empresa,
-          ...(alvoUsuario.empresa_id || admin.empresa_id
-            ? { empresa_id: alvoUsuario.empresa_id || admin.empresa_id }
-            : {}),
           destinatario_email: emailAlvo,
           tipo: 'recuperacao',
           ativo: true,
