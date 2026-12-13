@@ -647,6 +647,7 @@ router.post('/gerar-chave-recuperacao', autenticarToken, async (req, res) => {
     const dataExpiracao = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 
     const payloadConvite = {
+      codigo: codigoRecuperacao,
       codigo_hash: codigoHash,
       empresa_nome: alvoUsuario.empresa || admin.empresa,
       ...(alvoUsuario.empresa_id || admin.empresa_id
