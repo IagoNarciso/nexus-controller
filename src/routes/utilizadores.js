@@ -136,7 +136,7 @@ async function obterSolicitanteAutorizado(req, acao) {
 
   const { data: solicitante, error } = await supabaseAdmin
     .from('usuarios')
-    .select('id, nome, email, cargo, role, empresa, empresa_id, cnpj, regiao, ativo')
+    .select('id, nome, email, cargo, empresa, empresa_id, cnpj, regiao, ativo')
     .eq('id', usuarioId)
     .maybeSingle();
 
@@ -161,7 +161,7 @@ async function obterSolicitanteAutorizado(req, acao) {
     return { erroStatus: 403, erroMsg: 'Usuário sem vínculo ativo com empresa.' };
   }
 
-  const cargoEfetivo = solicitante.cargo || solicitante.role || req.user?.cargo;
+  const cargoEfetivo = solicitante.cargo || req.user?.cargo;
   if (!possuiPermissaoAcao(acao, cargoEfetivo)) {
     return { erroStatus: 403, erroMsg: 'Acesso negado para o seu cargo nesta operação.' };
   }
