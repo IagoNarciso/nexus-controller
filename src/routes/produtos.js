@@ -59,11 +59,19 @@ async function autorizarRequisicaoProduto(req, acao) {
 
   const { data: usuarioDb, error } = await dbClient
     .from('usuarios')
-    .select('id, cargo, role, empresa, empresa_id, cnpj, ativo')
+    .select('id, cargo, empresa, empresa_id, cnpj, ativo')
     .eq('id', escopoBase.id)
     .maybeSingle();
 
   if (error) {
+    console.error('[PRODUTOS] Erro ao consultar tabela usuarios em autorizarRequisicaoProduto:', {
+      acao,
+      usuarioId: escopoBase.id,
+      message: error.message,
+      code: error.code,
+      details: error.details,
+      hint: error.hint,
+    });
     return { erroStatus: 503, erroMsg: 'Falha temporária ao validar permissão do utilizador.' };
   }
 
@@ -77,7 +85,7 @@ async function autorizarRequisicaoProduto(req, acao) {
     return { erroStatus: 403, erroMsg: 'Utilizador sem vínculo ativo com empresa.' };
   }
 
-  const cargoEfetivo = usuarioDb.cargo || usuarioDb.role || escopoBase.cargo;
+  const cargoEfetivo = usuarioDb.cargo || escopoBase.cargo;
   if (!possuiPermissaoAcao(acao, cargoEfetivo)) {
     return { erroStatus: 403, erroMsg: 'Acesso negado para o seu cargo nesta operação.' };
   }
