@@ -3,15 +3,20 @@ node_modules/
 
 # Variáveis de ambiente e segredos
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 
-# Ficheiros do sistema operativo e editores
-.DS_Store
-Thumbs.db
-.vscode/
-
-# Pastas de build ou downloads temporários
+# Logs e arquivos temporários
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
 downloads/
 dist/
 build/
+coverage/
+
+# Arquivos do sistema operacional e editores
+.DS_Store
+Thumbs.db
+.vscode/
